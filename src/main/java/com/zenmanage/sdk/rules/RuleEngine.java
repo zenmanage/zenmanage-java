@@ -101,11 +101,34 @@ public final class RuleEngine {
             }
         }
 
+        if ("segment".equals(clause.getAttribute()) && isMembershipOperator(clause.getOperator())) {
+            // A segment's values are its member list, so every one of them counts. An empty
+            // list is an empty segment, which leaves everyone outside it.
+            return evaluateSegmentMembership(clause.getOperator(), identifier, matchingIdentifiers);
+        }
+
         if (matchingIdentifiers.isEmpty()) {
             return false;
         }
 
         return evaluateByOperator(clause.getOperator(), List.of(identifier), matchingIdentifiers);
+    }
+
+    private boolean isMembershipOperator(String operator) {
+        switch (operator) {
+            case "equal":
+            case "in":
+            case "notequal":
+            case "notin":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private boolean evaluateSegmentMembership(String operator, String identifier, List<String> members) {
+        boolean matchesMembers = "equal".equals(operator) || "in".equals(operator);
+        return members.contains(identifier) == matchesMembers;
     }
 
     private boolean evaluateByOperator(String operator, List<String> values, List<String> clauseValues) {
