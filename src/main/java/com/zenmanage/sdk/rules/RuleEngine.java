@@ -104,7 +104,9 @@ public final class RuleEngine {
         if ("segment".equals(clause.getAttribute()) && isMembershipOperator(clause.getOperator())) {
             // A segment's values are its member list, so every one of them counts. An empty
             // list is an empty segment, which leaves everyone outside it.
-            return evaluateSegmentMembership(clause.getOperator(), identifier, matchingIdentifiers);
+            // A missing or unreadable member list isn't an empty segment: nothing matches it.
+            return isMemberList(value)
+                    && evaluateSegmentMembership(clause.getOperator(), identifier, matchingIdentifiers);
         }
 
         if (matchingIdentifiers.isEmpty()) {
@@ -124,6 +126,17 @@ public final class RuleEngine {
             default:
                 return false;
         }
+    }
+
+    private boolean isMemberList(Object value) {
+        if (value instanceof List) {
+            return ((List<?>) value).stream().allMatch(this::isMember);
+        }
+        return isMember(value);
+    }
+
+    private boolean isMember(Object item) {
+        return item instanceof String || (item instanceof Map && ((Map<?, ?>) item).get("identifier") != null);
     }
 
     private boolean evaluateSegmentMembership(String operator, String identifier, List<String> members) {

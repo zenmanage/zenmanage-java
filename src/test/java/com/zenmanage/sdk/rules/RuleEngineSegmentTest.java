@@ -55,8 +55,39 @@ class RuleEngineSegmentTest {
         assertFalse(matches(comparer, MEMBERS, new Context("user")));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "",
+        ", \"values\": null",
+        ", \"values\": 7",
+        ", \"values\": [7]",
+        ", \"values\": [null]",
+        ", \"values\": [{\"id\": \"a\"}]",
+        ", \"values\": [{\"identifier\": \"z\", \"type\": \"user\"}, {}]",
+    })
+    void neverMatchesWithoutAReadableMemberList(String values) throws Exception {
+        for (String comparer : List.of("equal", "in", "notequal", "notin")) {
+            String json = "{\"selector\": \"segment\", \"comparer\": \"" + comparer + "\"" + values + "}";
+
+            assertFalse(matchesCondition(json, Context.single("user", "a")), comparer);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"equal", "in", "notequal", "notin"})
+    void leavesAContextRuleWithAnEmptyValueListUnmatched(String comparer) throws Exception {
+        String json = "{\"selector\": \"context\", \"comparer\": \"" + comparer + "\", \"values\": []}";
+
+        assertFalse(matchesCondition(json, Context.single("user", "a")));
+    }
+
     private boolean matches(String comparer, String values, Context context) throws Exception {
         String json = "{\"selector\": \"segment\", \"comparer\": \"" + comparer + "\", \"values\": " + values + "}";
+
+        return matchesCondition(json, context);
+    }
+
+    private boolean matchesCondition(String json, Context context) throws Exception {
         Rule rule = new Rule();
         rule.setCriteria(new ObjectMapper().readValue(json, RuleCondition.class));
         rule.setValue(new RuleValue());
