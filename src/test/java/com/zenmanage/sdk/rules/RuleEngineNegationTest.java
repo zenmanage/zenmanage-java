@@ -13,6 +13,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
  * A negated rule is the exact opposite of its positive form whenever there is something to compare.
@@ -160,6 +161,21 @@ class RuleEngineNegationTest {
     })
     void leavesOtherComparersUnmatchedWhenNoTargetApplies(String comparer) throws Exception {
         assertFalse(matchesContext(comparer, ALICE, Context.single("organization", "acme")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"groups", "context", "segment"})
+    void skipsAConditionWithoutAnOperator(String attribute) {
+        RuleCondition condition = new RuleCondition();
+        condition.setAttribute(attribute);
+        condition.setValue(List.of("alice"));
+        Rule incomplete = new Rule();
+        incomplete.setCriteria(condition);
+        incomplete.setValue(new RuleValue());
+        Rule fallback = new Rule();
+        fallback.setValue(new RuleValue());
+
+        assertSame(fallback, engine.evaluate(List.of(incomplete, fallback), Context.single("user", "alice")));
     }
 
     private boolean matchesAttribute(String comparer, String values, Context context) throws Exception {

@@ -40,6 +40,11 @@ public final class RuleEngine {
     }
 
     private boolean evaluateClause(RuleCondition clause, Context context) {
+        // A condition built in code can lack an operator. It compares nothing, so it matches nothing.
+        if (clause.getOperator() == null) {
+            return false;
+        }
+
         if ("context".equals(clause.getAttribute()) || "segment".equals(clause.getAttribute())) {
             return evaluateContextClause(clause, context);
         }
