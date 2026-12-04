@@ -40,19 +40,18 @@ public final class RuleEngine {
     }
 
     private boolean evaluateClause(RuleCondition clause, Context context) {
+        // A condition built in code can lack an operator. It compares nothing, so it matches nothing.
+        if (clause.getOperator() == null) {
+            return false;
+        }
+
         if ("context".equals(clause.getAttribute()) || "segment".equals(clause.getAttribute())) {
             return evaluateContextClause(clause, context);
         }
 
+        // A missing attribute compares like one without values: only isnull and negated operators match.
         Attribute attribute = context.getAttribute(clause.getAttribute());
-        if (attribute == null) {
-            // Matches the reference SDK (zenmanage-php): an attribute the context doesn't
-            // carry at all never matches any operator, negated or not, including isnull —
-            // isnull only matches a *present* attribute whose values are empty strings.
-            return false;
-        }
-
-        List<String> attributeValues = attribute.getValues();
+        List<String> attributeValues = attribute == null ? List.of() : attribute.getValues();
         String operator = clause.getOperator();
         if ("isnull".equals(operator)) {
             return attributeValues.stream().allMatch(String::isEmpty);
@@ -61,6 +60,10 @@ public final class RuleEngine {
             return attributeValues.stream().anyMatch(v -> !v.isEmpty());
         }
         List<String> clauseValues = toStringList(clause.getValue());
+        if (attribute == null && clauseValues.isEmpty()) {
+            // Without a rule value there is nothing to compare a missing attribute against.
+            return false;
+        }
         return evaluateByOperator(operator, attributeValues, clauseValues);
     }
 
@@ -110,7 +113,9 @@ public final class RuleEngine {
         }
 
         if (matchingIdentifiers.isEmpty()) {
-            return false;
+            // No target applies to this context's type, so notequal and notin, the opposites of
+            // equal and in, match. A rule that lists no target at all matches nothing.
+            return isNegatedMembershipOperator(clause.getOperator()) && hasTarget(value);
         }
 
         return evaluateByOperator(clause.getOperator(), List.of(identifier), matchingIdentifiers);
@@ -126,6 +131,17 @@ public final class RuleEngine {
             default:
                 return false;
         }
+    }
+
+    private boolean isNegatedMembershipOperator(String operator) {
+        return "notequal".equals(operator) || "notin".equals(operator);
+    }
+
+    private boolean hasTarget(Object value) {
+        if (value instanceof List) {
+            return ((List<?>) value).stream().anyMatch(this::isMember);
+        }
+        return isMember(value);
     }
 
     private boolean isMemberList(Object value) {

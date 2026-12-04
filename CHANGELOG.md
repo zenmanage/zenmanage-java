@@ -19,7 +19,9 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - N/A
 
 ### Fixed
-- N/A
+- Negated targeting rules are now the exact opposite of their positive form. This can change which rule a context matches:
+  - Attribute rules: `notequal`, `notin`, `notcontains`, `notstartswith` and `notendswith` now match a context that doesn't have the attribute, and so does `isnull`. Before, a rule on a missing attribute never matched.
+  - `context` rules: `notequal` and `notin` now match when none of the rule's targets applies to the context's type. For example, "not in user `alice`" now matches an organization. A context without an identifier, and a rule without targets, still match nothing.
 
 ### Security
 - N/A
