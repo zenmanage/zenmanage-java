@@ -19,12 +19,20 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - N/A
 
 ### Fixed
-- Negated targeting rules are now the exact opposite of their positive form. This can change which rule a context matches:
-  - Attribute rules: `notequal`, `notin`, `notcontains`, `notstartswith` and `notendswith` now match a context that doesn't have the attribute, and so does `isnull`. Before, a rule on a missing attribute never matched.
-  - `context` rules: `notequal` and `notin` now match when none of the rule's targets applies to the context's type. For example, "not in user `alice`" now matches an organization. A context without an identifier, and a rule without targets, still match nothing.
+- N/A
 
 ### Security
 - N/A
+
+## [1.1.3] - 2026-12-04
+
+### Changed
+- Updated the optional Spring Boot dependencies (`spring-boot-autoconfigure` and `spring-boot-configuration-processor`) from 4.1.2 to 4.2.0, and the test dependencies `spring-boot-test` (4.2.0) and `mockito` (5.25.0). No changes to the public API.
+
+### Fixed
+- Negated targeting rules are now the exact opposite of their positive form. This can change which rule a context matches:
+  - Attribute rules: `notequal`, `notin`, `notcontains`, `notstartswith` and `notendswith` now match a context that doesn't have the attribute, and so does `isnull`. Before, a rule on a missing attribute never matched.
+  - `context` rules: `notequal` and `notin` now match when none of the rule's targets applies to the context's type. For example, "not in user `alice`" now matches an organization. A context without an identifier, and a rule without targets, still match nothing.
 
 ## [1.1.2] - 2026-11-29
 

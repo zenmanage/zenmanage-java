@@ -14,7 +14,7 @@ Add feature flags to your Java application in minutes. Control feature rollouts,
 
 ## Requirements
 
-- Java 17+ (Spring Boot 3.x, used by the optional Spring Boot auto-configuration, requires 17 as its own floor)
+- Java 17+ (Spring Boot 4.x, used by the optional Spring Boot auto-configuration, requires 17 as its own floor)
 - Maven 3.9+ (for build/test)
 
 For local build/test with JaCoCo in this repository, Java 21 is recommended.
@@ -25,7 +25,7 @@ For local build/test with JaCoCo in this repository, Java 21 is recommended.
 <dependency>
   <groupId>com.zenmanage</groupId>
   <artifactId>zenmanage-java</artifactId>
-  <version>1.1.2</version>
+  <version>1.1.3</version>
 </dependency>
 ```
 
