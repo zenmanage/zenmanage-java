@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * HTTP API client for fetching rules and reporting usage.
@@ -26,6 +27,7 @@ public class ApiClient {
     private static final String RULES_PATH = "/v1/flag-json";
     private static final int MAX_RETRIES = 3;
     private static final int BASE_RETRY_DELAY_MS = 100;
+    private static final Set<Integer> REJECTION_STATUSES = Set.of(401, 403, 404);
 
     private final String apiEndpoint;
     private final Logger logger;
@@ -69,6 +71,13 @@ public class ApiClient {
         baseHeaders.put("X-ZEN-CLIENT-AGENT", clientAgent + "/" + sdkVersion);
     }
 
+    /**
+     * Fetches the rules: the API says where the rules file is, then the file is downloaded from there.
+     * A 401, 403 or 404 from either request fails at once. Other failures get 3 attempts.
+     *
+     * @throws FetchRulesException with the HTTP status of the last attempt, if that attempt failed on its
+     *     status. The status is {@code null} for a network error or a response that can't be read.
+     */
     public RulesResponse getRules() {
         Exception lastException = null;
 
@@ -103,11 +112,28 @@ public class ApiClient {
                 throw new FetchRulesException("Interrupted while fetching rules", exception);
             } catch (IOException | FetchRulesException | InvalidRulesException exception) {
                 lastException = exception;
+                if (isRejection(exception)) {
+                    logger.warn(exception.getMessage() + ", not retrying");
+                    break;
+                }
                 logger.warn("Failed to fetch rules attempt " + (attempt + 1) + "/" + MAX_RETRIES);
             }
         }
 
-        throw new FetchRulesException("Failed to fetch rules after retries", lastException);
+        String message = isRejection(lastException)
+            ? "Failed to fetch rules: " + lastException.getMessage()
+            : "Failed to fetch rules after retries";
+        throw new FetchRulesException(message, statusCodeOf(lastException), lastException);
+    }
+
+    /** A bad key, a suspended account or a missing file: asking again can't change the answer. */
+    private static boolean isRejection(Exception exception) {
+        Integer statusCode = statusCodeOf(exception);
+        return statusCode != null && REJECTION_STATUSES.contains(statusCode);
+    }
+
+    private static Integer statusCodeOf(Exception exception) {
+        return exception instanceof FetchRulesException fetchException ? fetchException.getStatusCode() : null;
     }
 
     public void reportUsage(String key, Context context) {
