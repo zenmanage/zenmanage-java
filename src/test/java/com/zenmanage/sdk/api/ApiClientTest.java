@@ -106,6 +106,17 @@ class ApiClientTest {
         assertNotNull(error.getCause());
     }
 
+    @Test
+    void anUnreadableRulesFileIsTriedThreeTimesAndHasNoStatus() {
+        List<String> requests = serveRules(attempt -> 200, 200);
+
+        FetchRulesException error = assertThrows(FetchRulesException.class, () -> rulesClient().getRules());
+
+        assertNull(error.getStatusCode());
+        assertNotNull(error.getCause());
+        assertEquals(6, requests.size());
+    }
+
     private ApiClient rulesClient() {
         return new ApiClient("srv_test", endpoint, new TestLogger(), false, "0.1.0", "zenmanage-java");
     }

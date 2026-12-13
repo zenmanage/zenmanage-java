@@ -75,7 +75,8 @@ public class ApiClient {
      * Fetches the rules: the API says where the rules file is, then the file is downloaded from there.
      * A 401, 403 or 404 from either request fails at once. Other failures get 3 attempts.
      *
-     * @throws FetchRulesException with the HTTP status of the last attempt, if it got one.
+     * @throws FetchRulesException with the HTTP status of the last attempt, if that attempt failed on its
+     *     status. The status is {@code null} for a network error or a response that can't be read.
      */
     public RulesResponse getRules() {
         Exception lastException = null;
