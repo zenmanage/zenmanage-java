@@ -19,11 +19,16 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - N/A
 
 ### Fixed
-- A rules request that answers 401, 403 or 404 is no longer retried. The SDK made 3 requests; it now makes one, then serves your defaults. 429, 5xx and network errors still get 3 attempts.
-- `FetchRulesException.getStatusCode()` now holds the HTTP status when the last attempt failed on it. It was always `null` on the exception `getRules()` threw.
+- N/A
 
 ### Security
 - N/A
+
+## [1.1.4] - 2026-12-13
+
+### Fixed
+- A rules request that answers 401, 403 or 404 is no longer retried. The SDK made 3 requests; it now makes one, then serves your defaults. 429, 5xx and network errors still get 3 attempts.
+- `FetchRulesException.getStatusCode()` now holds the HTTP status when the last attempt failed on it. It was always `null` on the exception `getRules()` threw.
 
 ## [1.1.3] - 2026-12-04
 
