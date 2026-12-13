@@ -3,20 +3,29 @@ package com.zenmanage.sdk.api;
 import com.sun.net.httpserver.HttpServer;
 import com.zenmanage.sdk.config.Logger;
 import com.zenmanage.sdk.context.Context;
+import com.zenmanage.sdk.errors.FetchRulesException;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntUnaryOperator;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ApiClientTest {
     private HttpServer server;
@@ -39,6 +48,90 @@ class ApiClientTest {
     @AfterEach
     void stopServer() {
         server.stop(0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {401, 403, 404})
+    void rulesRejectedByTheApiAreNotRetried(int status) {
+        List<String> requests = serveRules(attempt -> status, 200);
+
+        FetchRulesException error = assertThrows(FetchRulesException.class, () -> rulesClient().getRules());
+
+        assertEquals(status, error.getStatusCode());
+        assertEquals("Failed to fetch rules: API metadata request failed with status " + status, error.getMessage());
+        assertEquals(List.of("/v1/flag-json"), requests);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {401, 403, 404})
+    void rulesRejectedByTheCdnAreNotRetried(int status) {
+        List<String> requests = serveRules(attempt -> 200, status);
+
+        FetchRulesException error = assertThrows(FetchRulesException.class, () -> rulesClient().getRules());
+
+        assertEquals(status, error.getStatusCode());
+        assertEquals(List.of("/v1/flag-json", "/rules.json"), requests);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {429, 500, 503})
+    void otherRulesFailuresAreTriedThreeTimes(int status) {
+        List<String> requests = serveRules(attempt -> status, 200);
+
+        FetchRulesException error = assertThrows(FetchRulesException.class, () -> rulesClient().getRules());
+
+        assertEquals(status, error.getStatusCode());
+        assertEquals(status, assertInstanceOf(FetchRulesException.class, error.getCause()).getStatusCode());
+        assertEquals("Failed to fetch rules after retries", error.getMessage());
+        assertEquals(3, requests.size());
+    }
+
+    @Test
+    void aRejectionAfterAServerErrorStopsThere() {
+        List<String> requests = serveRules(attempt -> attempt == 1 ? 500 : 401, 200);
+
+        FetchRulesException error = assertThrows(FetchRulesException.class, () -> rulesClient().getRules());
+
+        assertEquals(401, error.getStatusCode());
+        assertEquals(2, requests.size());
+    }
+
+    @Test
+    void aRulesFetchWithoutAnAnswerHasNoStatus() {
+        server.stop(0);
+
+        FetchRulesException error = assertThrows(FetchRulesException.class, () -> rulesClient().getRules());
+
+        assertNull(error.getStatusCode());
+        assertNotNull(error.getCause());
+    }
+
+    private ApiClient rulesClient() {
+        return new ApiClient("srv_test", endpoint, new TestLogger(), false, "0.1.0", "zenmanage-java");
+    }
+
+    /**
+     * Replaces the default handler with one that answers the metadata request with
+     * {@code apiStatus} (given the attempt number) and the rules file with {@code cdnStatus}.
+     *
+     * @return the paths requested, in order.
+     */
+    private List<String> serveRules(IntUnaryOperator apiStatus, int cdnStatus) {
+        List<String> requests = new CopyOnWriteArrayList<>();
+        server.removeContext("/");
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            requests.add(path);
+            boolean metadata = path.equals("/v1/flag-json");
+            int status = metadata ? apiStatus.applyAsInt(requests.size()) : cdnStatus;
+            byte[] body = metadata && status == 200
+                ? ("{\"data\":{\"cdn\":\"" + endpoint + "\",\"path\":\"/rules.json\"}}").getBytes(StandardCharsets.UTF_8)
+                : new byte[0];
+            exchange.sendResponseHeaders(status, body.length == 0 ? -1 : body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        return requests;
     }
 
     @Test
