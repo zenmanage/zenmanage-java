@@ -15,7 +15,7 @@ import java.io.IOException;
 abstract class ObjectOrNullDeserializer<T> extends StdDeserializer<T> {
     private final Class<T> type;
 
-    private ObjectOrNullDeserializer(Class<T> type) {
+    ObjectOrNullDeserializer(Class<T> type) {
         super(type);
         this.type = type;
     }
