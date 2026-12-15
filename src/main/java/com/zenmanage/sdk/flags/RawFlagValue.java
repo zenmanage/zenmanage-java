@@ -56,9 +56,23 @@ public final class RawFlagValue {
         this.jsonValue = jsonValue;
     }
 
-    /** Whether the wrapper holds a value this SDK can read. An unknown kind of value leaves it empty. */
-    boolean hasValue() {
-        return booleanValue != null || stringValue != null || numberValue != null || jsonValue != null;
+    /**
+     * Whether the wrapper holds a value of the flag's type. The API keys a value by that type, so a
+     * value under any other key, or under one this SDK doesn't know, can't be served.
+     */
+    boolean hasValueFor(FlagType type) {
+        switch (type) {
+            case BOOLEAN:
+                return booleanValue != null;
+            case STRING:
+                return stringValue != null;
+            case NUMBER:
+                return numberValue != null;
+            case JSON:
+                return jsonValue != null;
+            default:
+                return false;
+        }
     }
 
     /**

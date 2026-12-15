@@ -260,16 +260,16 @@ public final class FlagManager {
 
     // A flag whose only published value is in a rollout still serves the contexts inside it.
     private static boolean hasAnyValue(FlagData data) {
-        return hasValue(data.getTarget())
-            || (data.getRollout() != null && hasValue(data.getRollout().getTarget()));
+        return hasValue(data.getTarget(), data.getType())
+            || (data.getRollout() != null && hasValue(data.getRollout().getTarget(), data.getType()));
     }
 
-    private static boolean hasValue(FlagTarget target) {
-        return target != null && target.getValue() != null && hasValue(target.getValue().getValue());
+    private static boolean hasValue(FlagTarget target, FlagType type) {
+        return target != null && target.getValue() != null && hasValue(target.getValue().getValue(), type);
     }
 
-    private static boolean hasValue(RawFlagValue value) {
-        return value != null && value.hasValue();
+    private static boolean hasValue(RawFlagValue value, FlagType type) {
+        return value != null && value.hasValueFor(type);
     }
 
     // Null when the target that applies has no value, which makes the flag missing for this context.
@@ -279,7 +279,7 @@ public final class FlagManager {
         List<Rule> rules = flag.getRules();
 
         // A rollout with no value of its own is ignored, rules and all.
-        if (rollout != null && hasValue(rollout.getTarget())) {
+        if (rollout != null && hasValue(rollout.getTarget(), flag.getType())) {
             boolean inBucket = RolloutBucketer.isInBucket(
                 rollout.getSalt(),
                 context.getIdentifier(),
@@ -292,7 +292,7 @@ public final class FlagManager {
             }
         }
 
-        if (!hasValue(target)) {
+        if (!hasValue(target, flag.getType())) {
             return null;
         }
 
@@ -300,8 +300,12 @@ public final class FlagManager {
             return new Flag(flag.getVersion(), flag.getType(), flag.getKey(), flag.getName(), target, rules, flag.getRollout());
         }
 
-        Rule matchedRule = ruleEngine.evaluate(rules, context);
-        if (matchedRule != null && matchedRule.getValue() != null && hasValue(matchedRule.getValue().getValue())) {
+        // A rule with no value to serve is skipped, so a later rule can still match.
+        List<Rule> servable = rules.stream()
+            .filter(rule -> rule.getValue() != null && hasValue(rule.getValue().getValue(), flag.getType()))
+            .toList();
+        Rule matchedRule = ruleEngine.evaluate(servable, context);
+        if (matchedRule != null) {
             FlagTarget mappedTarget = mapRuleValueOntoTarget(target, matchedRule.getValue());
             return new Flag(flag.getVersion(), flag.getType(), flag.getKey(), flag.getName(), mappedTarget, rules, flag.getRollout());
         }

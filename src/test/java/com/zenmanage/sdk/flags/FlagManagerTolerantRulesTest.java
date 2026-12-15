@@ -30,6 +30,9 @@ class FlagManagerTolerantRulesTest {
         "{\"key\":\"odd\",\"target\":{\"value\":{\"value\":{\"string\":\"x\"}}}}",
         "{\"type\":\"duration\",\"key\":\"odd\",\"target\":{\"value\":{\"value\":{\"duration\":\"PT5S\"}}}}",
         "{\"type\":\"string\",\"key\":\"odd\",\"target\":{\"value\":{\"value\":{\"duration\":\"PT5S\"}}}}",
+        // A value of another type, or the empty array the API writes for a deleted value.
+        "{\"type\":\"string\",\"key\":\"odd\",\"target\":{\"value\":{\"value\":{\"boolean\":true}}}}",
+        "{\"type\":\"string\",\"key\":\"odd\",\"target\":{\"value\":[]}}",
         // A shape that can't be read at all.
         "{\"type\":\"string\",\"key\":\"odd\",\"target\":{\"value\":{\"value\":{\"string\":\"x\"}}},\"rules\":{}}"
     })
@@ -75,13 +78,28 @@ class FlagManagerTolerantRulesTest {
         assertEquals("base", manager.withContext(user("u1")).single("flag", "unset").asString());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"[]", "{\"value\":{\"duration\":\"PT5S\"}}", "{\"value\":{\"boolean\":true}}"})
+    void aRuleWithNoUsableValueIsSkipped(String unusable) {
+        String odd = "{\"value\":" + unusable + "}";
+        String next = "{\"value\":{\"value\":{\"string\":\"next\"}}}";
+
+        assertEquals("next", ruled(odd + "," + next).single("flag", "unset").asString());
+        assertEquals("base", ruled(odd).single("flag", "unset").asString());
+    }
+
     @Test
-    void aMatchedRuleWithAnUnreadableValueServesTheFlagValue() {
+    void aRolloutWithAValueOfAnotherTypeIsIgnored() {
         FlagManager manager = fromCache("{\"version\":\"1\",\"flags\":[{\"type\":\"string\",\"key\":\"flag\","
             + "\"target\":{\"value\":{\"value\":{\"string\":\"base\"}}},"
-            + "\"rules\":[{\"value\":{\"value\":{\"duration\":\"PT5S\"}}}]}]}");
+            + "\"rollout\":{\"target\":{\"value\":{\"value\":{\"number\":1}}},\"percentage\":100,\"salt\":\"s\"}}]}");
 
-        assertEquals("base", manager.single("flag", "unset").asString());
+        assertEquals("base", manager.withContext(user("u1")).single("flag", "unset").asString());
+    }
+
+    private static FlagManager ruled(String rules) {
+        return fromCache("{\"version\":\"1\",\"flags\":[{\"type\":\"string\",\"key\":\"flag\","
+            + "\"target\":{\"value\":{\"value\":{\"string\":\"base\"}}},\"rules\":[" + rules + "]}]}");
     }
 
     private static String rollout(String base, int percentage) {

@@ -7,7 +7,7 @@ import java.util.List;
  * Percentage rollout payload.
  */
 public final class RolloutData {
-    @JsonDeserialize(using = LenientFlagTargetDeserializer.class)
+    @JsonDeserialize(using = ObjectOrNullDeserializer.OfFlagTarget.class)
     private FlagTarget target;
     private List<Rule> rules;
     private double percentage;

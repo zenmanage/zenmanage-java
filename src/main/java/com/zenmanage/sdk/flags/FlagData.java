@@ -11,7 +11,7 @@ public final class FlagData {
     private FlagType type;
     private String key;
     private String name;
-    @JsonDeserialize(using = LenientFlagTargetDeserializer.class)
+    @JsonDeserialize(using = ObjectOrNullDeserializer.OfFlagTarget.class)
     private FlagTarget target;
     private List<Rule> rules;
     private RolloutData rollout;
