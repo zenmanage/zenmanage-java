@@ -19,7 +19,12 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - N/A
 
 ### Fixed
-- N/A
+- One odd flag no longer breaks the rules file. A flag the SDK can't read is treated as missing: `single()` serves your default, `all()` leaves it out, and every other flag still evaluates. This covers:
+  - A flag with `"target": []`, which the API sends for a flag with no published value. It made the whole file fail to load. A flag that has a value only in a rollout still serves the contexts inside the rollout.
+  - A flag with no `target` or no `type`. It was served as an empty value, or as its real value with a null type, instead of your default.
+  - A flag of a type, or with a value, that this release doesn't know. `all()` included a flag of an unknown type, and a value of an unknown kind was served as empty.
+- A cached rules file with a field this release doesn't know is kept, and the field is ignored. The file was thrown away, and with the API unreachable every flag fell back to its default.
+- A rollout percentage outside 0 to 100 no longer throws `IllegalArgumentException`. Below 0 includes nobody, and above 100 includes everyone with an identifier. This also applies to `RolloutBucketer.isInBucket()`.
 
 ### Security
 - N/A

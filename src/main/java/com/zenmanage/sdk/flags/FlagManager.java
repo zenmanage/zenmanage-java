@@ -1,6 +1,7 @@
 package com.zenmanage.sdk.flags;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zenmanage.sdk.api.ApiClient;
@@ -39,7 +40,9 @@ public final class FlagManager {
         Logger logger
     ) {
         this(apiClient, cache, ruleEngine, cacheTtlSeconds, logger,
-            new SharedState(), new Context("anonymous"), new DefaultsCollection(), new ObjectMapper());
+            new SharedState(), new Context("anonymous"), new DefaultsCollection(),
+            // Reads the cache as leniently as ApiClient reads a download.
+            new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false));
     }
 
     private FlagManager(
@@ -69,7 +72,10 @@ public final class FlagManager {
 
         List<Flag> results = new ArrayList<>();
         for (Flag flag : sharedState.flags) {
-            results.add(evaluateFlag(flag));
+            Flag evaluated = evaluateFlag(flag);
+            if (evaluated != null) {
+                results.add(evaluated);
+            }
         }
         return results;
     }
@@ -82,9 +88,12 @@ public final class FlagManager {
         List<Flag> flags = loadFlagsOrFallBackToDefaults();
 
         for (Flag flag : flags) {
-            if (flag.getKey().equals(key) && flag.getType() != FlagType.UNKNOWN) {
-                reportUsage(key, usageContext(), resolveEffectiveDefault(key, defaultValue));
-                return evaluateFlag(flag);
+            if (flag.getKey().equals(key)) {
+                Flag evaluated = evaluateFlag(flag);
+                if (evaluated != null) {
+                    reportUsage(key, usageContext(), resolveEffectiveDefault(key, defaultValue));
+                    return evaluated;
+                }
             }
         }
 
@@ -227,22 +236,50 @@ public final class FlagManager {
     private List<Flag> toFlags(List<FlagData> flagDataList) {
         List<Flag> result = new ArrayList<>();
         for (FlagData data : flagDataList) {
+            if (data == null) {
+                continue;
+            }
+
             if (data.getType() == FlagType.UNKNOWN) {
                 logger.warn("Flag \"" + data.getKey() + "\" has an unrecognized type and will be"
                     + " treated as missing; upgrade this SDK to evaluate it. Lookups will fall back"
                     + " to the caller-provided default.");
+                continue;
             }
+
+            if (data.getKey() == null || data.getType() == null || !hasAnyValue(data)) {
+                logger.warn("Flag \"" + data.getKey() + "\" can't be read or has no value and will be"
+                    + " treated as missing. Lookups will fall back to the caller-provided default.");
+                continue;
+            }
+
             result.add(Flag.fromData(data));
         }
         return result;
     }
 
+    // A flag whose only published value is in a rollout still serves the contexts inside it.
+    private static boolean hasAnyValue(FlagData data) {
+        return hasValue(data.getTarget())
+            || (data.getRollout() != null && hasValue(data.getRollout().getTarget()));
+    }
+
+    private static boolean hasValue(FlagTarget target) {
+        return target != null && target.getValue() != null && hasValue(target.getValue().getValue());
+    }
+
+    private static boolean hasValue(RawFlagValue value) {
+        return value != null && value.hasValue();
+    }
+
+    // Null when the target that applies has no value, which makes the flag missing for this context.
     private Flag evaluateFlag(Flag flag) {
         RolloutData rollout = flag.getRollout();
         FlagTarget target = flag.getTarget();
         List<Rule> rules = flag.getRules();
 
-        if (rollout != null) {
+        // A rollout with no value of its own is ignored, rules and all.
+        if (rollout != null && hasValue(rollout.getTarget())) {
             boolean inBucket = RolloutBucketer.isInBucket(
                 rollout.getSalt(),
                 context.getIdentifier(),
@@ -255,12 +292,16 @@ public final class FlagManager {
             }
         }
 
+        if (!hasValue(target)) {
+            return null;
+        }
+
         if (rules.isEmpty()) {
             return new Flag(flag.getVersion(), flag.getType(), flag.getKey(), flag.getName(), target, rules, flag.getRollout());
         }
 
         Rule matchedRule = ruleEngine.evaluate(rules, context);
-        if (matchedRule != null && matchedRule.getValue() != null) {
+        if (matchedRule != null && matchedRule.getValue() != null && hasValue(matchedRule.getValue().getValue())) {
             FlagTarget mappedTarget = mapRuleValueOntoTarget(target, matchedRule.getValue());
             return new Flag(flag.getVersion(), flag.getType(), flag.getKey(), flag.getName(), mappedTarget, rules, flag.getRollout());
         }

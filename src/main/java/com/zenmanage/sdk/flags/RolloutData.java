@@ -1,11 +1,13 @@
 package com.zenmanage.sdk.flags;
 
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import java.util.List;
 
 /**
  * Percentage rollout payload.
  */
 public final class RolloutData {
+    @JsonDeserialize(using = LenientFlagTargetDeserializer.class)
     private FlagTarget target;
     private List<Rule> rules;
     private double percentage;

@@ -4,7 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RolloutBucketerTest {
     @Test
@@ -20,7 +20,17 @@ class RolloutBucketerTest {
     }
 
     @Test
-    void invalidPercentageThrows() {
-        assertThrows(IllegalArgumentException.class, () -> RolloutBucketer.isInBucket("s", "u", 101));
+    void percentageAbove100IncludesEveryoneWithAnIdentifier() {
+        for (int i = 0; i < 200; i++) {
+            assertTrue(RolloutBucketer.isInBucket("s", "user-" + i, 150));
+        }
+        assertFalse(RolloutBucketer.isInBucket("s", null, 150));
+    }
+
+    @Test
+    void percentageBelow0IncludesNobody() {
+        for (int i = 0; i < 200; i++) {
+            assertFalse(RolloutBucketer.isInBucket("s", "user-" + i, -50));
+        }
     }
 }

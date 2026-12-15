@@ -1,5 +1,6 @@
 package com.zenmanage.sdk.flags;
 
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import java.util.List;
 
 /**
@@ -10,6 +11,7 @@ public final class FlagData {
     private FlagType type;
     private String key;
     private String name;
+    @JsonDeserialize(using = LenientFlagTargetDeserializer.class)
     private FlagTarget target;
     private List<Rule> rules;
     private RolloutData rollout;

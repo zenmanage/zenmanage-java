@@ -56,6 +56,11 @@ public final class RawFlagValue {
         this.jsonValue = jsonValue;
     }
 
+    /** Whether the wrapper holds a value this SDK can read. An unknown kind of value leaves it empty. */
+    boolean hasValue() {
+        return booleanValue != null || stringValue != null || numberValue != null || jsonValue != null;
+    }
+
     /**
      * Collapse the wrapper down to a plain scalar Java value for the generic
      * accessors ({@code asBool()}/{@code asString()}/{@code asNumber()}/{@code getValue()}).
