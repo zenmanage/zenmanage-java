@@ -1,5 +1,6 @@
 package com.zenmanage.sdk.flags;
 
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import java.util.List;
 
 /**
@@ -11,6 +12,7 @@ public final class Rule {
     private RuleCondition criteria;
     private List<RuleCondition> clauses;
     private Integer position;
+    @JsonDeserialize(using = ObjectOrNullDeserializer.OfRuleValue.class)
     private RuleValue value;
 
     public String getVersion() {

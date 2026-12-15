@@ -1,6 +1,7 @@
 package com.zenmanage.sdk.flags;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 /**
  * Flag target payload from API.
@@ -17,6 +18,7 @@ public final class FlagTarget {
     @JsonProperty("scheduled_at")
     private String scheduledAt;
 
+    @JsonDeserialize(using = ObjectOrNullDeserializer.OfTargetValue.class)
     private TargetValue value;
 
     public String getVersion() {
