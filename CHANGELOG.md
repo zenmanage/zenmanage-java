@@ -19,10 +19,27 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - N/A
 
 ### Fixed
-- N/A
+- A flag whose value the SDK can't read is now treated as missing, also when the value is in a rule or a rollout. A string flag whose rule has the value `{"duration": "PT5S"}` made `single()` serve the next rule or the flag's own value, and `all()` list the flag, for the context that matches the rule. Now `single()` serves your default and `all()` leaves the flag out. The value is checked after the rollout and the rules have chosen it: a context that is served such a value gets the flag as missing, is not served the rule after it or the flag's own value, and every other context is served as before. A value of another type counts as unreadable too, where a rule or rollout holding one used to be skipped. A rule with nothing in its value is still skipped. A flag with an unreadable own value still serves a readable value from a matching rule or rollout. A value of the wrong shape under a key the SDK knows, such as an object under `string`, is unreadable too and no longer stops the rest of the rules file from loading. The flag's key is logged at debug level. (ZEN-2732)
 
 ### Security
 - N/A
+
+## [1.1.5] - 2026-12-14
+
+### Fixed
+- One odd flag no longer breaks the rules file. A flag the SDK can't read is treated as missing: `single()` serves your default, `all()` leaves it out, and every other flag still evaluates. This covers:
+  - A flag with `"target": []`, which the API sends for a flag with no published value. It made the whole file fail to load. A flag that has a value only in a rollout still serves the contexts inside the rollout.
+  - A flag with no `target` or no `type`. It was served as an empty value, or as its real value with a null type, instead of your default.
+  - A flag of a type, or with a value, that this release doesn't know. `all()` included a flag of an unknown type, and a value of an unknown kind, or of another type than the flag's, was served as empty.
+- A rule or rollout with no value this release can serve is skipped. A deleted value made the whole rules file fail to load.
+- A cached rules file with a field this release doesn't know is kept, and the field is ignored. The file was thrown away, and with the API unreachable every flag fell back to its default.
+- A rollout percentage outside 0 to 100 no longer throws `IllegalArgumentException`. Below 0 includes nobody, and above 100 includes everyone with an identifier. This also applies to `RolloutBucketer.isInBucket()`.
+
+## [1.1.4] - 2026-12-13
+
+### Fixed
+- A rules request that answers 401, 403 or 404 is no longer retried. The SDK made 3 requests; it now makes one, then serves your defaults. 429, 5xx and network errors still get 3 attempts.
+- `FetchRulesException.getStatusCode()` now holds the HTTP status when the last attempt failed on it. It was always `null` on the exception `getRules()` threw.
 
 ## [1.1.3] - 2026-12-04
 

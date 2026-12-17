@@ -21,6 +21,11 @@ public class FetchRulesException extends ZenmanageException {
         this.statusCode = null;
     }
 
+    public FetchRulesException(String message, Integer statusCode, Throwable cause) {
+        super(message, cause);
+        this.statusCode = statusCode;
+    }
+
     public Integer getStatusCode() {
         return statusCode;
     }

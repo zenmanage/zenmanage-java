@@ -1,5 +1,6 @@
 package com.zenmanage.sdk.flags;
 
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import java.util.List;
 
 /**
@@ -7,6 +8,7 @@ import java.util.List;
  */
 public final class RulesResponse {
     private String version;
+    @JsonDeserialize(contentUsing = LenientFlagDataDeserializer.class)
     private List<FlagData> flags;
 
     public String getVersion() {

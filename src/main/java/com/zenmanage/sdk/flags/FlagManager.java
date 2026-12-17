@@ -1,6 +1,7 @@
 package com.zenmanage.sdk.flags;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zenmanage.sdk.api.ApiClient;
@@ -39,7 +40,9 @@ public final class FlagManager {
         Logger logger
     ) {
         this(apiClient, cache, ruleEngine, cacheTtlSeconds, logger,
-            new SharedState(), new Context("anonymous"), new DefaultsCollection(), new ObjectMapper());
+            new SharedState(), new Context("anonymous"), new DefaultsCollection(),
+            // Reads the cache as leniently as ApiClient reads a download.
+            new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false));
     }
 
     private FlagManager(
@@ -69,7 +72,10 @@ public final class FlagManager {
 
         List<Flag> results = new ArrayList<>();
         for (Flag flag : sharedState.flags) {
-            results.add(evaluateFlag(flag));
+            Flag evaluated = evaluateFlag(flag);
+            if (evaluated != null) {
+                results.add(evaluated);
+            }
         }
         return results;
     }
@@ -82,9 +88,12 @@ public final class FlagManager {
         List<Flag> flags = loadFlagsOrFallBackToDefaults();
 
         for (Flag flag : flags) {
-            if (flag.getKey().equals(key) && flag.getType() != FlagType.UNKNOWN) {
-                reportUsage(key, usageContext(), resolveEffectiveDefault(key, defaultValue));
-                return evaluateFlag(flag);
+            if (flag.getKey().equals(key)) {
+                Flag evaluated = evaluateFlag(flag);
+                if (evaluated != null) {
+                    reportUsage(key, usageContext(), resolveEffectiveDefault(key, defaultValue));
+                    return evaluated;
+                }
             }
         }
 
@@ -227,22 +236,79 @@ public final class FlagManager {
     private List<Flag> toFlags(List<FlagData> flagDataList) {
         List<Flag> result = new ArrayList<>();
         for (FlagData data : flagDataList) {
+            if (data == null) {
+                continue;
+            }
+
             if (data.getType() == FlagType.UNKNOWN) {
                 logger.warn("Flag \"" + data.getKey() + "\" has an unrecognized type and will be"
                     + " treated as missing; upgrade this SDK to evaluate it. Lookups will fall back"
                     + " to the caller-provided default.");
+                continue;
             }
+
+            if (data.getKey() == null || data.getType() == null || !hasAnyContent(data)) {
+                logger.warn("Flag \"" + data.getKey() + "\" can't be read or has no value and will be"
+                    + " treated as missing. Lookups will fall back to the caller-provided default.");
+                continue;
+            }
+
             result.add(Flag.fromData(data));
         }
         return result;
     }
 
+    // A flag whose only published value is in a rollout still serves the contexts inside it. A value
+    // this release can't read counts as content: whether it is served is decided per context, after
+    // the rollout and the rules have chosen it (see evaluateFlag).
+    private static boolean hasAnyContent(FlagData data) {
+        return hasContent(data.getTarget())
+            || (data.getRollout() != null && hasContent(data.getRollout().getTarget()));
+    }
+
+    private static boolean hasContent(FlagTarget target) {
+        return target != null && target.getValue() != null && hasContent(target.getValue().getValue());
+    }
+
+    private static boolean hasContent(RawFlagValue value) {
+        return value != null && value.hasContent();
+    }
+
+    private static boolean hasValue(FlagTarget target, FlagType type) {
+        return target != null && target.getValue() != null && hasValue(target.getValue().getValue(), type);
+    }
+
+    private static boolean hasValue(RawFlagValue value, FlagType type) {
+        return value != null && value.hasValueFor(type);
+    }
+
+    // Null when the value that applies can't be served, which makes the flag missing for this context:
+    // the target that applies has no value, or the value the rollout and the rules chose is one this
+    // release can't read. The value is checked after they have chosen it, so a context served such a
+    // value is not served the rule after it or the flag's own value, and every other context is served
+    // as before.
     private Flag evaluateFlag(Flag flag) {
+        Flag evaluated = chooseValue(flag);
+        if (evaluated == null) {
+            return null;
+        }
+
+        if (!hasValue(evaluated.getTarget(), flag.getType())) {
+            logger.debug("Flag \"" + flag.getKey() + "\" has a value this SDK release can't read for this"
+                + " context and is treated as missing.");
+            return null;
+        }
+
+        return evaluated;
+    }
+
+    private Flag chooseValue(Flag flag) {
         RolloutData rollout = flag.getRollout();
         FlagTarget target = flag.getTarget();
         List<Rule> rules = flag.getRules();
 
-        if (rollout != null) {
+        // A rollout with no value of its own is ignored, rules and all.
+        if (rollout != null && hasContent(rollout.getTarget())) {
             boolean inBucket = RolloutBucketer.isInBucket(
                 rollout.getSalt(),
                 context.getIdentifier(),
@@ -255,12 +321,21 @@ public final class FlagManager {
             }
         }
 
+        if (!hasContent(target)) {
+            return null;
+        }
+
         if (rules.isEmpty()) {
             return new Flag(flag.getVersion(), flag.getType(), flag.getKey(), flag.getName(), target, rules, flag.getRollout());
         }
 
-        Rule matchedRule = ruleEngine.evaluate(rules, context);
-        if (matchedRule != null && matchedRule.getValue() != null) {
+        // A rule with nothing in its value is skipped, so a later rule can still match. A rule whose value
+        // this release can't read is not: when it matches, the flag is missing for this context.
+        List<Rule> servable = rules.stream()
+            .filter(rule -> rule.getValue() != null && hasContent(rule.getValue().getValue()))
+            .toList();
+        Rule matchedRule = ruleEngine.evaluate(servable, context);
+        if (matchedRule != null) {
             FlagTarget mappedTarget = mapRuleValueOntoTarget(target, matchedRule.getValue());
             return new Flag(flag.getVersion(), flag.getType(), flag.getKey(), flag.getName(), mappedTarget, rules, flag.getRollout());
         }
