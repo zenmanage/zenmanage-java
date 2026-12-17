@@ -78,23 +78,16 @@ class FlagManagerTolerantRulesTest {
         assertEquals("base", manager.withContext(user("u1")).single("flag", "unset").asString());
     }
 
+    // A rule with nothing in its value is skipped. One whose value is unreadable is not: see
+    // FlagManagerUnreadableValueTest.
     @ParameterizedTest
-    @ValueSource(strings = {"[]", "{\"value\":{\"duration\":\"PT5S\"}}", "{\"value\":{\"boolean\":true}}"})
-    void aRuleWithNoUsableValueIsSkipped(String unusable) {
+    @ValueSource(strings = {"[]", "{\"value\":{}}"})
+    void aRuleWithNoValueIsSkipped(String unusable) {
         String odd = "{\"value\":" + unusable + "}";
         String next = "{\"value\":{\"value\":{\"string\":\"next\"}}}";
 
         assertEquals("next", ruled(odd + "," + next).single("flag", "unset").asString());
         assertEquals("base", ruled(odd).single("flag", "unset").asString());
-    }
-
-    @Test
-    void aRolloutWithAValueOfAnotherTypeIsIgnored() {
-        FlagManager manager = fromCache("{\"version\":\"1\",\"flags\":[{\"type\":\"string\",\"key\":\"flag\","
-            + "\"target\":{\"value\":{\"value\":{\"string\":\"base\"}}},"
-            + "\"rollout\":{\"target\":{\"value\":{\"value\":{\"number\":1}}},\"percentage\":100,\"salt\":\"s\"}}]}");
-
-        assertEquals("base", manager.withContext(user("u1")).single("flag", "unset").asString());
     }
 
     private static FlagManager ruled(String rules) {

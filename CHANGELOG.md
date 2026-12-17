@@ -19,7 +19,7 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - N/A
 
 ### Fixed
-- N/A
+- A flag whose value the SDK can't read is now treated as missing, also when the value is in a rule or a rollout. A string flag whose rule has the value `{"duration": "PT5S"}` made `single()` serve the next rule or the flag's own value, and `all()` list the flag, for the context that matches the rule. Now `single()` serves your default and `all()` leaves the flag out. The value is checked after the rollout and the rules have chosen it: a context that is served such a value gets the flag as missing, is not served the rule after it or the flag's own value, and every other context is served as before. A value of another type counts as unreadable too, where a rule or rollout holding one used to be skipped. A rule with nothing in its value is still skipped. A flag with an unreadable own value still serves a readable value from a matching rule or rollout. A value of the wrong shape under a key the SDK knows, such as an object under `string`, is unreadable too and no longer stops the rest of the rules file from loading. The flag's key is logged at debug level. (ZEN-2732)
 
 ### Security
 - N/A

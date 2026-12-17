@@ -247,7 +247,7 @@ public final class FlagManager {
                 continue;
             }
 
-            if (data.getKey() == null || data.getType() == null || !hasAnyValue(data)) {
+            if (data.getKey() == null || data.getType() == null || !hasAnyContent(data)) {
                 logger.warn("Flag \"" + data.getKey() + "\" can't be read or has no value and will be"
                     + " treated as missing. Lookups will fall back to the caller-provided default.");
                 continue;
@@ -258,10 +258,20 @@ public final class FlagManager {
         return result;
     }
 
-    // A flag whose only published value is in a rollout still serves the contexts inside it.
-    private static boolean hasAnyValue(FlagData data) {
-        return hasValue(data.getTarget(), data.getType())
-            || (data.getRollout() != null && hasValue(data.getRollout().getTarget(), data.getType()));
+    // A flag whose only published value is in a rollout still serves the contexts inside it. A value
+    // this release can't read counts as content: whether it is served is decided per context, after
+    // the rollout and the rules have chosen it (see evaluateFlag).
+    private static boolean hasAnyContent(FlagData data) {
+        return hasContent(data.getTarget())
+            || (data.getRollout() != null && hasContent(data.getRollout().getTarget()));
+    }
+
+    private static boolean hasContent(FlagTarget target) {
+        return target != null && target.getValue() != null && hasContent(target.getValue().getValue());
+    }
+
+    private static boolean hasContent(RawFlagValue value) {
+        return value != null && value.hasContent();
     }
 
     private static boolean hasValue(FlagTarget target, FlagType type) {
@@ -272,14 +282,33 @@ public final class FlagManager {
         return value != null && value.hasValueFor(type);
     }
 
-    // Null when the target that applies has no value, which makes the flag missing for this context.
+    // Null when the value that applies can't be served, which makes the flag missing for this context:
+    // the target that applies has no value, or the value the rollout and the rules chose is one this
+    // release can't read. The value is checked after they have chosen it, so a context served such a
+    // value is not served the rule after it or the flag's own value, and every other context is served
+    // as before.
     private Flag evaluateFlag(Flag flag) {
+        Flag evaluated = chooseValue(flag);
+        if (evaluated == null) {
+            return null;
+        }
+
+        if (!hasValue(evaluated.getTarget(), flag.getType())) {
+            logger.debug("Flag \"" + flag.getKey() + "\" has a value this SDK release can't read for this"
+                + " context and is treated as missing.");
+            return null;
+        }
+
+        return evaluated;
+    }
+
+    private Flag chooseValue(Flag flag) {
         RolloutData rollout = flag.getRollout();
         FlagTarget target = flag.getTarget();
         List<Rule> rules = flag.getRules();
 
         // A rollout with no value of its own is ignored, rules and all.
-        if (rollout != null && hasValue(rollout.getTarget(), flag.getType())) {
+        if (rollout != null && hasContent(rollout.getTarget())) {
             boolean inBucket = RolloutBucketer.isInBucket(
                 rollout.getSalt(),
                 context.getIdentifier(),
@@ -292,7 +321,7 @@ public final class FlagManager {
             }
         }
 
-        if (!hasValue(target, flag.getType())) {
+        if (!hasContent(target)) {
             return null;
         }
 
@@ -300,9 +329,10 @@ public final class FlagManager {
             return new Flag(flag.getVersion(), flag.getType(), flag.getKey(), flag.getName(), target, rules, flag.getRollout());
         }
 
-        // A rule with no value to serve is skipped, so a later rule can still match.
+        // A rule with nothing in its value is skipped, so a later rule can still match. A rule whose value
+        // this release can't read is not: when it matches, the flag is missing for this context.
         List<Rule> servable = rules.stream()
-            .filter(rule -> rule.getValue() != null && hasValue(rule.getValue().getValue(), flag.getType()))
+            .filter(rule -> rule.getValue() != null && hasContent(rule.getValue().getValue()))
             .toList();
         Rule matchedRule = ruleEngine.evaluate(servable, context);
         if (matchedRule != null) {
