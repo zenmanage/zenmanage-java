@@ -141,23 +141,63 @@ class FlagManagerUnreadableValueTest {
 
     @Test
     void theUnknownWrapperIsKeptWhenTheFileGoesToTheCache() throws Exception {
-        // The first load downloads and caches the file; the second reads it back from the cache.
-        InMemoryCache cache = new InMemoryCache();
         String json = file(flag(target("{\"string\":\"base\"}"), rule("{\"duration\":\"PT5S\"}", "alice"), null));
-        RulesResponse response = new ObjectMapper().readValue(json, RulesResponse.class);
-        ApiClient serving = new ApiClient("srv_test", "https://example.com", new NullLogger(), false, "0", "test") {
-            @Override
-            public RulesResponse getRules() {
-                return response;
-            }
-        };
-        FlagManager downloaded = new FlagManager(serving, cache, new RuleEngine(), 60, new NullLogger()).withContext(user("alice"));
-        assertEquals("fallback", downloaded.single("odd", "fallback").asString());
 
-        String cached = cache.get("zenmanage_rules").orElseThrow();
+        String cached = throughTheCache(json);
+
         assertTrue(cached.contains("PT5S"), "The wrapper this release can't read is written to the cache as it arrived");
         assertEquals("fallback", fromCache(cached).withContext(user("alice")).single("odd", "fallback").asString());
         assertEquals("base", fromCache(cached).withContext(user("bob")).single("odd", "fallback").asString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "{\"string\":{\"a\":1}}",
+        "{\"string\":[\"a\"]}",
+        "{\"boolean\":\"maybe\"}",
+        "{\"boolean\":{\"a\":1}}",
+        "{\"number\":\"abc\"}",
+        "{\"number\":[1]}",
+        "{\"number\":{\"a\":1}}",
+    })
+    void aPayloadOfTheWrongShapeUnderAKnownKeyIsUnreadableAndDoesNotStopTheFileFromLoading(String wrapper) throws Exception {
+        String base = file(ofBase(wrapper), GOOD);
+        String rule = file(flag(target("{\"string\":\"base\"}"), rule(wrapper, "alice"), null), GOOD);
+
+        for (String json : List.of(base, rule, throughTheCache(base), throughTheCache(rule))) {
+            FlagManager alice = fromCache(json).withContext(user("alice"));
+
+            assertEquals("live", alice.single("good").asString());
+            assertEquals("fallback", alice.single("odd", "fallback").asString());
+            assertTrue(keys(alice).contains("good"));
+            assertTrue(!keys(alice).contains("odd"));
+        }
+        assertEquals("base", fromCache(rule).withContext(user("bob")).single("odd", "fallback").asString());
+    }
+
+    @Test
+    void aWrapperThatHoldsNothingIsStillEmptyAfterTheFileGoesToTheCache() throws Exception {
+        // A key that is not set must not be written as null: a missing json would read back as a JSON null.
+        String json = file(flag(target("{\"string\":\"base\"}"),
+            "{\"value\":{\"value\":{}}}," + rule("{\"string\":\"second\"}", "alice"), null));
+
+        String cached = throughTheCache(json);
+
+        assertEquals("second", fromCache(cached).withContext(user("alice")).single("odd", "fallback").asString());
+        assertEquals("second", fromCache(throughTheCache(cached)).withContext(user("alice")).single("odd", "fallback").asString());
+    }
+
+    @Test
+    void anExplicitNullIsKeptAndAnAbsentKeyIsNotInventedWhenTheFileGoesToTheCache() throws Exception {
+        String jsonNull = "{\"version\":\"1\",\"type\":\"json\",\"key\":\"odd\",\"name\":\"Odd\",\"target\":"
+            + target("{\"json\":null}") + "}";
+        RawFlagValue explicit = new ObjectMapper().readValue("{\"json\":null}", RawFlagValue.class);
+        RawFlagValue absent = new ObjectMapper().readValue("{}", RawFlagValue.class);
+        ObjectMapper mapper = new ObjectMapper();
+
+        assertTrue(mapper.readValue(mapper.writeValueAsString(explicit), RawFlagValue.class).hasContent());
+        assertTrue(!mapper.readValue(mapper.writeValueAsString(absent), RawFlagValue.class).hasContent());
+        assertEquals(List.of("odd"), keys(fromCache(throughTheCache(file(jsonNull))).withContext(user("bob"))));
     }
 
     @Test
@@ -218,6 +258,20 @@ class FlagManagerUnreadableValueTest {
 
         assertEquals(1, debug.size());
         assertTrue(debug.get(0).contains("\"odd\""), debug.get(0));
+    }
+
+    /** What the cache holds after the SDK has downloaded this file and written it back. */
+    private static String throughTheCache(String json) throws Exception {
+        InMemoryCache cache = new InMemoryCache();
+        RulesResponse response = new ObjectMapper().readValue(json, RulesResponse.class);
+        ApiClient serving = new ApiClient("srv_test", "https://example.com", new NullLogger(), false, "0", "test") {
+            @Override
+            public RulesResponse getRules() {
+                return response;
+            }
+        };
+        new FlagManager(serving, cache, new RuleEngine(), 60, new NullLogger()).withContext(user("alice")).all();
+        return cache.get("zenmanage_rules").orElseThrow();
     }
 
     private static String file(String... flags) {
