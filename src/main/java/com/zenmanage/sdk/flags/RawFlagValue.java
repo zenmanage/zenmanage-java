@@ -1,8 +1,11 @@
 package com.zenmanage.sdk.flags;
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter;
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -23,6 +26,21 @@ public final class RawFlagValue {
 
     @JsonProperty("json")
     private JsonNode jsonValue;
+
+    // Keys this SDK release doesn't know, such as {"duration": "PT5S"}. Kept, and written back with
+    // the rest, so a value it can't read is not mistaken for an empty one, including after a round
+    // trip through the cache.
+    private final Map<String, Object> unknownValues = new LinkedHashMap<>();
+
+    @JsonAnySetter
+    void setUnknownValue(String key, Object value) {
+        unknownValues.put(key, value);
+    }
+
+    @JsonAnyGetter
+    Map<String, Object> getUnknownValues() {
+        return unknownValues;
+    }
 
     public Boolean getBooleanValue() {
         return booleanValue;
@@ -54,6 +72,19 @@ public final class RawFlagValue {
 
     public void setJsonValue(JsonNode jsonValue) {
         this.jsonValue = jsonValue;
+    }
+
+    /**
+     * Whether the wrapper holds anything at all, readable or not. An empty wrapper is a rule or
+     * target with no value to serve. One that holds a value this SDK can't read, in a wrapper it
+     * doesn't know or under another type's key, has content but nothing {@link #hasValueFor} accepts.
+     */
+    boolean hasContent() {
+        return booleanValue != null
+            || stringValue != null
+            || numberValue != null
+            || jsonValue != null
+            || !unknownValues.isEmpty();
     }
 
     /**
