@@ -107,7 +107,7 @@ class FlagManagerTolerantRulesTest {
 
     private static FlagManager fromCache(String json) {
         InMemoryCache cache = new InMemoryCache();
-        cache.set("zenmanage_rules", json, 60);
+        cache.set("zenmanage_rules_v2", json, 60);
         ApiClient unreachable = new ApiClient("srv_test", "https://example.com", new NullLogger(), false, "0", "test") {
             @Override
             public RulesResponse getRules() {
