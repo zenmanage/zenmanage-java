@@ -70,8 +70,14 @@ class RuleEngineHashedIdentifiersTest {
 
         assertTrue(matches("context", "equal", values, Context.single("user", identifier), MARKER));
         assertFalse(matches("context", "equal", values, Context.single("user", identifier + "x"), MARKER));
-        assertFalse(matches("context", "equal", values, Context.single("user", identifier.toUpperCase()), MARKER)
-            && !identifier.equals(identifier.toUpperCase()));
+    }
+
+    @Test
+    void caseIsNotFolded() throws Exception {
+        String values = "[{\"identifier\": \"" + MARKER.digest("Alice@example.com") + "\", \"type\": null}]";
+
+        assertTrue(matches("context", "equal", values, Context.single("user", "Alice@example.com"), MARKER));
+        assertFalse(matches("context", "equal", values, Context.single("user", "alice@example.com"), MARKER));
     }
 
     @Test
