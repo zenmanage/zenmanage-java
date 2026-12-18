@@ -15,12 +15,17 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Loads, caches, and evaluates flags against context/default values.
  */
 public final class FlagManager {
-    private static final String CACHE_KEY = "zenmanage_rules";
+    // A cache written by a release that matches hashed identifiers holds digests. An older release
+    // that read it would compare raw identifiers with them, so this release stores its rules under a
+    // key of its own, and an older one never sees them. A rules file cached under the old key is not
+    // read: the cost is one extra fetch after the upgrade.
+    private static final String CACHE_KEY = "zenmanage_rules_v2";
 
     private final ApiClient apiClient;
     private final Cache cache;
@@ -68,11 +73,11 @@ public final class FlagManager {
     }
 
     public List<Flag> all() {
-        ensureRulesLoaded();
+        LoadedRules rules = ensureRulesLoaded();
 
         List<Flag> results = new ArrayList<>();
-        for (Flag flag : sharedState.flags) {
-            Flag evaluated = evaluateFlag(flag);
+        for (Flag flag : rules.flags) {
+            Flag evaluated = evaluateFlag(flag, rules.identifierHash);
             if (evaluated != null) {
                 results.add(evaluated);
             }
@@ -85,11 +90,11 @@ public final class FlagManager {
     }
 
     public Flag single(String key, Object defaultValue) {
-        List<Flag> flags = loadFlagsOrFallBackToDefaults();
+        LoadedRules rules = loadRulesOrFallBackToDefaults();
 
-        for (Flag flag : flags) {
+        for (Flag flag : rules.flags) {
             if (flag.getKey().equals(key)) {
-                Flag evaluated = evaluateFlag(flag);
+                Flag evaluated = evaluateFlag(flag, rules.identifierHash);
                 if (evaluated != null) {
                     reportUsage(key, usageContext(), resolveEffectiveDefault(key, defaultValue));
                     return evaluated;
@@ -121,13 +126,12 @@ public final class FlagManager {
      * application, so any failure here — expected or not — degrades to configured
      * defaults rather than propagating.
      */
-    private List<Flag> loadFlagsOrFallBackToDefaults() {
+    private LoadedRules loadRulesOrFallBackToDefaults() {
         try {
-            ensureRulesLoaded();
-            return sharedState.flags == null ? List.of() : sharedState.flags;
+            return ensureRulesLoaded();
         } catch (Exception exception) {
             logger.warn("Failed to load rules, falling back to configured defaults: " + exception.getMessage());
-            return List.of();
+            return LoadedRules.NONE;
         }
     }
 
@@ -170,12 +174,12 @@ public final class FlagManager {
         return context;
     }
 
-    // sharedState.flags is volatile, so this fast path (the common case once rules are
+    // sharedState.rules is volatile, so this fast path (the common case once rules are
     // loaded) never touches the lock at all — cheap for every flag lookup. withContext()/
     // withDefaults() hand out sibling FlagManager instances that all share the same
     // SharedState, so synchronized blocks below lock on sharedState itself, not the
     // FlagManager instance monitor ("this") — otherwise two sibling instances could race
-    // on sharedState.flags with no real mutual exclusion between them.
+    // on sharedState.rules with no real mutual exclusion between them.
     //
     // Neither this method nor loadRulesFromApi() holds the lock during the cache read or
     // the network call: a slow/unresponsive API must never block concurrent flag lookups
@@ -184,9 +188,10 @@ public final class FlagManager {
     // tradeoff is that concurrent first-loads on a cold cache may each fetch once (a
     // bounded, self-resolving "thundering herd") rather than serializing behind one
     // caller's round-trip.
-    private void ensureRulesLoaded() {
-        if (sharedState.flags != null) {
-            return;
+    private LoadedRules ensureRulesLoaded() {
+        LoadedRules loaded = sharedState.rules;
+        if (loaded != null) {
+            return loaded;
         }
 
         Optional<String> cached = cache.get(CACHE_KEY);
@@ -194,28 +199,30 @@ public final class FlagManager {
             try {
                 RulesResponse cachedResponse = objectMapper.readValue(cached.get(), RulesResponse.class);
                 if (cachedResponse != null && cachedResponse.getFlags() != null) {
-                    setFlagsIfAbsent(toFlags(cachedResponse.getFlags()));
-                    return;
+                    // The marker is read from the same entry as the flags, never from another one.
+                    return setRulesIfAbsent(toRules(cachedResponse));
                 }
             } catch (JsonProcessingException exception) {
                 logger.warn("Failed to parse cached rules");
             }
         }
 
-        if (sharedState.flags == null) {
-            loadRulesFromApi();
-        }
+        loaded = sharedState.rules;
+        return loaded != null ? loaded : loadRulesFromApi();
     }
 
     // apiClient.getRules() guarantees a non-null response with a non-null getFlags()
     // list on every normal return — it throws InvalidRulesException itself otherwise —
     // so no redundant null-check is needed here.
-    private void loadRulesFromApi() {
+    private LoadedRules loadRulesFromApi() {
         RulesResponse response = apiClient.getRules();
-        List<Flag> flags = toFlags(response.getFlags());
+        // The flags and the marker replace the previous ones together: a response with no marker
+        // clears it, and the salt of one response is never kept with the flags of another.
+        LoadedRules loaded = toRules(response);
+        warnIfIdentifiersCannotBeMatched(loaded.identifierHash);
 
         synchronized (sharedState) {
-            sharedState.flags = flags;
+            sharedState.rules = loaded;
         }
 
         try {
@@ -223,13 +230,31 @@ public final class FlagManager {
         } catch (JsonProcessingException exception) {
             logger.warn("Failed to serialize rules for cache");
         }
+        return loaded;
     }
 
-    private void setFlagsIfAbsent(List<Flag> flags) {
+    private LoadedRules setRulesIfAbsent(LoadedRules loaded) {
+        warnIfIdentifiersCannotBeMatched(loaded.identifierHash);
         synchronized (sharedState) {
-            if (sharedState.flags == null) {
-                sharedState.flags = flags;
+            if (sharedState.rules == null) {
+                sharedState.rules = loaded;
             }
+            return sharedState.rules;
+        }
+    }
+
+    private LoadedRules toRules(RulesResponse response) {
+        return new LoadedRules(toFlags(response.getFlags()), response.getIdentifierHash());
+    }
+
+    // The rules list their identifiers as digests this release can't make, so context and segment rules
+    // match nothing; attribute rules, rollouts and the flags' own values still work. Said once.
+    private void warnIfIdentifiersCannotBeMatched(IdentifierHash identifierHash) {
+        if (identifierHash != null && !identifierHash.usable()
+            && sharedState.warnedUnusableIdentifierHash.compareAndSet(false, true)) {
+            logger.warn("The rules hash their identifiers in a way this release can't read (algorithm \""
+                + identifierHash.getAlgorithm() + "\"); context and segment rules will not match."
+                + " Upgrade this SDK.");
         }
     }
 
@@ -287,8 +312,8 @@ public final class FlagManager {
     // release can't read. The value is checked after they have chosen it, so a context served such a
     // value is not served the rule after it or the flag's own value, and every other context is served
     // as before.
-    private Flag evaluateFlag(Flag flag) {
-        Flag evaluated = chooseValue(flag);
+    private Flag evaluateFlag(Flag flag, IdentifierHash identifierHash) {
+        Flag evaluated = chooseValue(flag, identifierHash);
         if (evaluated == null) {
             return null;
         }
@@ -302,7 +327,7 @@ public final class FlagManager {
         return evaluated;
     }
 
-    private Flag chooseValue(Flag flag) {
+    private Flag chooseValue(Flag flag, IdentifierHash identifierHash) {
         RolloutData rollout = flag.getRollout();
         FlagTarget target = flag.getTarget();
         List<Rule> rules = flag.getRules();
@@ -334,7 +359,7 @@ public final class FlagManager {
         List<Rule> servable = rules.stream()
             .filter(rule -> rule.getValue() != null && hasContent(rule.getValue().getValue()))
             .toList();
-        Rule matchedRule = ruleEngine.evaluate(servable, context);
+        Rule matchedRule = ruleEngine.evaluate(servable, context, identifierHash);
         if (matchedRule != null) {
             FlagTarget mappedTarget = mapRuleValueOntoTarget(target, matchedRule.getValue());
             return new Flag(flag.getVersion(), flag.getType(), flag.getKey(), flag.getName(), mappedTarget, rules, flag.getRollout());
@@ -378,7 +403,22 @@ public final class FlagManager {
         return new Flag("1", type, key, key, target, List.of(), null);
     }
 
+    // The flags and the marker of the rules file they are from: one unit, so no flag is ever
+    // evaluated with the salt of another file.
+    private static final class LoadedRules {
+        private static final LoadedRules NONE = new LoadedRules(List.of(), null);
+
+        private final List<Flag> flags;
+        private final IdentifierHash identifierHash;
+
+        private LoadedRules(List<Flag> flags, IdentifierHash identifierHash) {
+            this.flags = flags;
+            this.identifierHash = identifierHash;
+        }
+    }
+
     private static final class SharedState {
-        private volatile List<Flag> flags;
+        private volatile LoadedRules rules;
+        private final AtomicBoolean warnedUnusableIdentifierHash = new AtomicBoolean();
     }
 }

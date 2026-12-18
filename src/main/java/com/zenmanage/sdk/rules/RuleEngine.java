@@ -2,6 +2,7 @@ package com.zenmanage.sdk.rules;
 
 import com.zenmanage.sdk.context.Attribute;
 import com.zenmanage.sdk.context.Context;
+import com.zenmanage.sdk.flags.IdentifierHash;
 import com.zenmanage.sdk.flags.Rule;
 import com.zenmanage.sdk.flags.RuleCondition;
 import java.util.ArrayList;
@@ -14,18 +15,29 @@ import java.util.Map;
  */
 public final class RuleEngine {
     public Rule evaluate(List<Rule> rules, Context context) {
+        return evaluate(rules, context, null);
+    }
+
+    /**
+     * Evaluates the rules of a file whose context and segment rules list digests, when it has an
+     * {@code identifier_hash} marker: the context's identifier is hashed the same way before it is
+     * compared with them. Without a marker, {@code identifierHash} is null and identifiers are
+     * compared as they are. A marker this release can't use makes every context and segment rule
+     * not match, whatever its comparer; attribute rules still work.
+     */
+    public Rule evaluate(List<Rule> rules, Context context, IdentifierHash identifierHash) {
         for (Rule rule : rules) {
-            if (evaluateRule(rule, context)) {
+            if (evaluateRule(rule, context, identifierHash)) {
                 return rule;
             }
         }
         return null;
     }
 
-    private boolean evaluateRule(Rule rule, Context context) {
+    private boolean evaluateRule(Rule rule, Context context, IdentifierHash identifierHash) {
         if (rule.getClauses() != null && !rule.getClauses().isEmpty()) {
             for (RuleCondition clause : rule.getClauses()) {
-                if (!evaluateClause(clause, context)) {
+                if (!evaluateClause(clause, context, identifierHash)) {
                     return false;
                 }
             }
@@ -33,20 +45,20 @@ public final class RuleEngine {
         }
 
         if (rule.getCriteria() != null) {
-            return evaluateClause(rule.getCriteria(), context);
+            return evaluateClause(rule.getCriteria(), context, identifierHash);
         }
 
         return true;
     }
 
-    private boolean evaluateClause(RuleCondition clause, Context context) {
+    private boolean evaluateClause(RuleCondition clause, Context context, IdentifierHash identifierHash) {
         // A condition built in code can lack an operator. It compares nothing, so it matches nothing.
         if (clause.getOperator() == null) {
             return false;
         }
 
         if ("context".equals(clause.getAttribute()) || "segment".equals(clause.getAttribute())) {
-            return evaluateContextClause(clause, context);
+            return evaluateContextClause(clause, context, identifierHash);
         }
 
         // A missing attribute compares like one without values: only isnull and negated operators match.
@@ -68,10 +80,21 @@ public final class RuleEngine {
     }
 
     @SuppressWarnings("unchecked")
-    private boolean evaluateContextClause(RuleCondition clause, Context context) {
+    private boolean evaluateContextClause(RuleCondition clause, Context context, IdentifierHash identifierHash) {
         String identifier = context.getIdentifier();
+        // Whether there is an identifier is decided on the raw value, before it is hashed.
         if (identifier == null || identifier.isBlank()) {
             return false;
+        }
+
+        if (identifierHash != null) {
+            // The file lists digests. If this release can't make them, or the comparer is one that
+            // doesn't compare identifiers whole, there is nothing to compare: guessing at raw
+            // comparison would serve the wrong values, so nothing matches (notequal and notin included).
+            if (!identifierHash.usable() || !isMembershipOperator(clause.getOperator())) {
+                return false;
+            }
+            identifier = identifierHash.digest(identifier);
         }
 
         List<String> matchingIdentifiers = new ArrayList<>();
