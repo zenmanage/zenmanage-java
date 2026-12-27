@@ -6,6 +6,11 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-27
+
+### Changed
+- Updated Jackson (`jackson-databind` and `jackson-datatype-jsr310`) from 2.23.0 to 2.23.1. No SDK API changes.
+
 ## [1.2.0] - 2026-12-20
 
 ### Added
