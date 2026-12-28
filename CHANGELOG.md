@@ -6,6 +6,25 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Changed
+- The rules are loaded again after the cache TTL, which is an hour unless you set it. Before, a manager that had loaded its rules kept them until you called `refreshRules()` or restarted the app. The first call after the TTL waits for the new rules, and other calls use the old ones in the meantime. (ZEN-1768)
+- `all()` no longer throws when the rules can't be loaded. It returns the entries of your defaults collection, typed as `single()` serves them, or an empty list if you have none. If you relied on that exception to notice an outage, call `refreshRules()`, which still throws it. When there are rules, `all()` never adds defaults to them. (ZEN-1768)
+- The cache keeps the rules for 30 days past the cache TTL. A custom `Cache` now gets that longer time as the `ttlSeconds` of `set()`. **If yours calls Memcached, pass it the current Unix time plus `ttlSeconds`**, because Memcached reads more than 30 days as a date and drops the entry at once. (ZEN-1768)
+- The rules are cached under a new key, `zenmanage_rules_v3`. The first load after upgrading fetches the rules once. An app that goes back to 1.2.1 doesn't read the new key, so it never gets rules that were kept past the TTL, which that release would use without loading them again. A custom cache needs no change for this unless it names the old key. (ZEN-1768)
+- When the rules can't be loaded, the `EvaluationException` that `single()` throws for a flag without a default says why in its message, and `getCause()` returns the load error. (ZEN-1768)
+- The `filesystem` cache no longer deletes a file that has expired or can't be read when it reads it. The next save replaces it. (ZEN-1768)
+
+### Fixed
+- An outage of the API no longer makes every `single()` and `all()` ask it again, up to three times, and wait for it. After a failed load, evaluations wait 30 seconds before they ask again, or the cache TTL if that is shorter. Until then they use the old rules, or your defaults if there are none. `refreshRules()` doesn't wait. (ZEN-1768)
+- An app that restarts while the API is down now uses the rules it last saved, also when they are older than the cache TTL. Before, it got your defaults. The API is still asked first, and the saved rules are used only when that fails. This needs a cache that survives a restart, such as `filesystem`. (ZEN-1768)
+- Threads that need the first rules at the same time share one load. Before, each made its own. A refresh waits for a load in progress before it makes its own request. (ZEN-1768)
+- A failed load logs one warning, not one for every evaluation. It says why the load failed, and if the old rules or your defaults are served. Each attempt still logs `Failed to fetch rules`. (ZEN-1768)
+- An interrupted thread no longer counts as a failed load. Its interrupt flag stays set, and another thread that was waiting loads the rules. (ZEN-1768)
+- A slow load no longer puts older rules back in the cache after another process has saved newer ones. (ZEN-1768)
+- A cache that throws no longer costs you the rules, or makes `refreshRules()` throw. The SDK logs a warning and goes on without the cache. A logger that throws no longer breaks an evaluation either. (ZEN-1768)
+- A process that reads the `filesystem` cache while another one writes it no longer gets half a file, and a full disk no longer costs the value that was there. (ZEN-1768)
+- A logger or cache that evaluates a flag while the rules are being loaded no longer makes the SDK load them again without end. It gets the old rules, or your defaults. (ZEN-1768)
+
 ## [1.2.1] - 2026-12-27
 
 ### Changed

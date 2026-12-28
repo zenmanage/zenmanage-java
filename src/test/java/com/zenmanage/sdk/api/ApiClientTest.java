@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ApiClientTest {
     private HttpServer server;
@@ -117,6 +118,36 @@ class ApiClientTest {
         assertEquals(6, requests.size());
     }
 
+    @Test
+    void everyWarningAboutAFailedLoadMentionsTheRules() {
+        for (int status : new int[] {401, 500}) {
+            serveRules(attempt -> status, 200);
+            List<String> warnings = new CopyOnWriteArrayList<>();
+            ApiClient client = new ApiClient("srv_test", endpoint, new TestLogger() {
+                @Override
+                public void warn(String message) {
+                    warnings.add(message);
+                }
+            }, false, "0.1.0", "zenmanage-java");
+
+            assertThrows(FetchRulesException.class, client::getRules);
+            assertEquals(status == 401 ? 1 : 3, warnings.size());
+            assertTrue(warnings.stream().allMatch(warning -> warning.contains("rules")), warnings.toString());
+        }
+    }
+
+    @Test
+    void anInterruptEndsTheFetchAndStaysSet() {
+        List<String> requests = serveRules(attempt -> 500, 200);
+        Thread.currentThread().interrupt();
+
+        FetchRulesException error = assertThrows(FetchRulesException.class, () -> rulesClient().getRules());
+
+        assertTrue(Thread.interrupted());
+        assertInstanceOf(InterruptedException.class, error.getCause());
+        assertTrue(requests.size() <= 1);
+    }
+
     private ApiClient rulesClient() {
         return new ApiClient("srv_test", endpoint, new TestLogger(), false, "0.1.0", "zenmanage-java");
     }
@@ -199,7 +230,7 @@ class ApiClientTest {
         assertEquals(null, capturedHeaders.poll(500, TimeUnit.MILLISECONDS));
     }
 
-    private static final class TestLogger implements Logger {
+    private static class TestLogger implements Logger {
         @Override
         public void debug(String message) {
         }

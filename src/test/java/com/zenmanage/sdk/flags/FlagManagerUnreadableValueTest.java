@@ -1,5 +1,6 @@
 package com.zenmanage.sdk.flags;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zenmanage.sdk.api.ApiClient;
 import com.zenmanage.sdk.cache.InMemoryCache;
@@ -263,7 +264,8 @@ class FlagManagerUnreadableValueTest {
     /** What the cache holds after the SDK has downloaded this file and written it back. */
     private static String throughTheCache(String json) throws Exception {
         InMemoryCache cache = new InMemoryCache();
-        RulesResponse response = new ObjectMapper().readValue(json, RulesResponse.class);
+        RulesResponse response = new ObjectMapper()
+            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false).readValue(json, RulesResponse.class);
         ApiClient serving = new ApiClient("srv_test", "https://example.com", new NullLogger(), false, "0", "test") {
             @Override
             public RulesResponse getRules() {
@@ -271,7 +273,7 @@ class FlagManagerUnreadableValueTest {
             }
         };
         new FlagManager(serving, cache, new RuleEngine(), 60, new NullLogger()).withContext(user("alice")).all();
-        return cache.get("zenmanage_rules_v2").orElseThrow();
+        return cache.get("zenmanage_rules_v3").orElseThrow();
     }
 
     private static String file(String... flags) {
@@ -288,7 +290,7 @@ class FlagManagerUnreadableValueTest {
 
     private static FlagManager fromCache(String json, Logger logger) {
         InMemoryCache cache = new InMemoryCache();
-        cache.set("zenmanage_rules_v2", json, 60);
+        cache.set("zenmanage_rules_v3", json, 60);
         ApiClient unreachable = new ApiClient("srv_test", "https://example.com", new NullLogger(), false, "0", "test") {
             @Override
             public RulesResponse getRules() {

@@ -1,6 +1,6 @@
 package com.zenmanage.sdk.cache;
 
-import java.time.Instant;
+import java.time.Clock;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -10,6 +10,16 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class InMemoryCache implements Cache {
     private final Map<String, CacheItem> storage = new ConcurrentHashMap<>();
+    private final Clock clock;
+
+    public InMemoryCache() {
+        this(Clock.systemUTC());
+    }
+
+    /** With another clock, for tests. */
+    InMemoryCache(Clock clock) {
+        this.clock = clock;
+    }
 
     @Override
     public Optional<String> get(String key) {
@@ -18,8 +28,8 @@ public final class InMemoryCache implements Cache {
             return Optional.empty();
         }
 
-        if (item.expiresAtEpochMillis != null && item.expiresAtEpochMillis < Instant.now().toEpochMilli()) {
-            storage.remove(key);
+        if (item.expiresAtEpochMillis < clock.millis()) {
+            storage.remove(key, item);
             return Optional.empty();
         }
 
@@ -28,8 +38,7 @@ public final class InMemoryCache implements Cache {
 
     @Override
     public void set(String key, String value, long ttlSeconds) {
-        Long expires = Instant.now().toEpochMilli() + (ttlSeconds * 1000L);
-        storage.put(key, new CacheItem(value, expires));
+        storage.put(key, new CacheItem(value, Expiry.after(ttlSeconds, clock)));
     }
 
     @Override
@@ -49,9 +58,9 @@ public final class InMemoryCache implements Cache {
 
     private static final class CacheItem {
         private final String value;
-        private final Long expiresAtEpochMillis;
+        private final long expiresAtEpochMillis;
 
-        private CacheItem(String value, Long expiresAtEpochMillis) {
+        private CacheItem(String value, long expiresAtEpochMillis) {
             this.value = value;
             this.expiresAtEpochMillis = expiresAtEpochMillis;
         }

@@ -113,7 +113,7 @@ public class ApiClient {
             } catch (IOException | FetchRulesException | InvalidRulesException exception) {
                 lastException = exception;
                 if (isRejection(exception)) {
-                    logger.warn(exception.getMessage() + ", not retrying");
+                    logger.warn("Failed to fetch rules, not retrying: " + exception.getMessage());
                     break;
                 }
                 logger.warn("Failed to fetch rules attempt " + (attempt + 1) + "/" + MAX_RETRIES);

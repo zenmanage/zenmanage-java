@@ -108,7 +108,7 @@ class FlagManagerHashedIdentifiersTest {
         assertEquals("vip", first.withContext(user("alice@example.com")).single("flag", "unset").asString());
 
         // The entry the SDK wrote carries the marker next to the flags, under the key of this release.
-        JsonNode written = MAPPER.readTree(cache.get("zenmanage_rules_v2").orElseThrow());
+        JsonNode written = MAPPER.readTree(cache.get("zenmanage_rules_v3").orElseThrow());
         assertEquals("sha256", written.get("identifier_hash").get("algorithm").asText());
         assertEquals(SALT, written.get("identifier_hash").get("salt").asText());
         assertEquals(1, written.get("flags").size());
@@ -128,7 +128,7 @@ class FlagManagerHashedIdentifiersTest {
 
         new FlagManager(serving(response), cache, new RuleEngine(), 60, new NullLogger()).all();
 
-        assertFalse(cache.get("zenmanage_rules_v2").orElseThrow().contains("identifier_hash"));
+        assertFalse(cache.get("zenmanage_rules_v3").orElseThrow().contains("identifier_hash"));
     }
 
     @Test
@@ -142,7 +142,7 @@ class FlagManagerHashedIdentifiersTest {
 
         assertEquals("vip", manager.withContext(user("alice@example.com")).single("flag", "unset").asString());
         assertEquals(1, api.calls);
-        assertNotNull(cache.get("zenmanage_rules_v2").orElse(null));
+        assertNotNull(cache.get("zenmanage_rules_v3").orElse(null));
         assertEquals(file(null, flag("", null)), cache.get("zenmanage_rules").orElseThrow());
     }
 
@@ -277,7 +277,7 @@ class FlagManagerHashedIdentifiersTest {
 
     private static FlagManager fromCache(String json, List<String> warnings) {
         InMemoryCache cache = new InMemoryCache();
-        cache.set("zenmanage_rules_v2", json, 60);
+        cache.set("zenmanage_rules_v3", json, 60);
         return new FlagManager(new CountingApiClient(null), cache, new RuleEngine(), 60, new RecordingLogger(warnings));
     }
 
