@@ -6,6 +6,8 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-28
+
 ### Changed
 - The rules are loaded again after the cache TTL, which is an hour unless you set it. Before, a manager that had loaded its rules kept them until you called `refreshRules()` or restarted the app. The first call after the TTL waits for the new rules, and other calls use the old ones in the meantime. (ZEN-1768)
 - `all()` no longer throws when the rules can't be loaded. It returns the entries of your defaults collection, typed as `single()` serves them, or an empty list if you have none. If you relied on that exception to notice an outage, call `refreshRules()`, which still throws it. When there are rules, `all()` never adds defaults to them. (ZEN-1768)
