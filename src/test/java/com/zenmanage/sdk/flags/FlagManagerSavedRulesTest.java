@@ -232,6 +232,26 @@ class FlagManagerSavedRulesTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"3600, 3, v3", "0, 2, v2"})
+    void newerRulesOfAnotherProcessAreUsedForTheRestOfTheirTtl(int ttl, int requests, String expected) {
+        FlagManager slow = manager(api, cache, ttl, logger, time);
+        Gate gate = api.holdRequest(1);
+        Call<Void> load = Call.refreshing(slow);
+        gate.awaitReached();
+        time.seconds(1);
+        manager(api, cache, ttl, logger, time).refreshRules();
+        time.seconds(50);
+        gate.open();
+        load.result();
+
+        time.seconds(TTL - 51);
+        assertEquals("v2", serve(slow));
+        time.seconds(2);
+        assertEquals(expected, serve(slow));
+        assertEquals(requests, api.requests.get());
+    }
+
+    @ParameterizedTest
     @CsvSource({"30, theirs", "31, v1"})
     void aTimeInTheFutureOnlyCountsWhenTwoClocksCanDifferByIt(int ahead, String expected) throws Exception {
         api.answer = number -> {

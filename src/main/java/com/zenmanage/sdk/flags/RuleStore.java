@@ -201,15 +201,12 @@ final class RuleStore {
         try {
             response = apiClient.getRules();
             rules = toRules(response, askedAt);
+        } catch (RuntimeException exception) {
+            fail(load, exception);
+            return;
         } catch (Exception exception) {
-            load.error = exception instanceof RuntimeException runtimeException
-                ? runtimeException
-                : new FetchRulesException("Failed to fetch rules", exception);
-            // An interrupt is meant for this caller, and says nothing about the API.
-            load.isCutOff = exception.getCause() instanceof InterruptedException;
-            if (!load.isCutOff) {
-                keepOldRules(load);
-            }
+            // Other languages on the JVM can throw one that getRules() doesn't declare.
+            fail(load, new FetchRulesException("Failed to fetch rules", exception));
             return;
         }
 
@@ -217,6 +214,15 @@ final class RuleStore {
         use(load, rules, lifetime);
         load.isFromApi = true;
         save(load, response, rules, oldRules);
+    }
+
+    private void fail(Load load, RuntimeException error) {
+        load.error = error;
+        // An interrupt is meant for this caller, and says nothing about the API.
+        load.isCutOff = error.getCause() instanceof InterruptedException;
+        if (!load.isCutOff) {
+            keepOldRules(load);
+        }
     }
 
     /**
@@ -257,7 +263,8 @@ final class RuleStore {
         SavedRules saved = readCache(load);
         if (saved != null && isNewer(saved.askedAt, rules)
             && !(oldRules != null && saved.askedAt.equals(oldRules.askedAt))) {
-            use(load, toRules(saved.response, saved.askedAt), lifetime);
+            long goodFor = cacheTtlSeconds > 0 ? timeLeft(saved.askedAt) : lifetime;
+            use(load, toRules(saved.response, saved.askedAt), goodFor);
             return;
         }
 
@@ -466,7 +473,7 @@ final class RuleStore {
         }
 
         private boolean isOurs() {
-            return thread == Thread.currentThread();
+            return Thread.currentThread().equals(thread);
         }
 
         /** Whether a refresh that waited for this load has its result. */

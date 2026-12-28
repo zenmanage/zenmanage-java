@@ -9,6 +9,7 @@ import com.zenmanage.sdk.flags.RulesFixtures.FakeApi;
 import com.zenmanage.sdk.flags.RulesFixtures.FakeTime;
 import com.zenmanage.sdk.flags.RulesFixtures.Recorder;
 import com.zenmanage.sdk.rules.RuleEngine;
+import java.io.IOException;
 import java.net.ConnectException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -26,6 +27,7 @@ import static com.zenmanage.sdk.flags.RulesFixtures.manager;
 import static com.zenmanage.sdk.flags.RulesFixtures.serve;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -190,6 +192,24 @@ class FlagManagerLoadTest {
         assertEquals(DEFAULT, serve(manager));
         assertEquals(1, api.requests.get());
         assertThrows(NullPointerException.class, manager::refreshRules);
+    }
+
+    @Test
+    void aCheckedExceptionThatIsNotDeclaredIsAFailedLoadToo() {
+        FlagManager manager = managerWithTtl(3600);
+        api.answer = number -> {
+            throw FlagManagerLoadTest.<RuntimeException>undeclared(new IOException("no route"));
+        };
+
+        assertEquals(DEFAULT, serve(manager));
+        assertInstanceOf(IOException.class, assertThrows(FetchRulesException.class, manager::refreshRules).getCause());
+        assertEquals("Failed to load rules, falling back to the configured defaults: Failed to fetch rules: no route",
+            logger.warnings.get(0));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <E extends Exception> E undeclared(Exception exception) throws E {
+        throw (E) exception;
     }
 
     @Test

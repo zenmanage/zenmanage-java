@@ -137,6 +137,20 @@ class ApiClientTest {
     }
 
     @Test
+    void aLoggerThatThrowsDoesNotStopTheNextAttempt() {
+        List<String> requests = serveRules(attempt -> 500, 200);
+        ApiClient client = new ApiClient("srv_test", endpoint, new TestLogger() {
+            @Override
+            public void warn(String message) {
+                throw new IllegalStateException("no disk");
+            }
+        }, false, "0.1.0", "zenmanage-java");
+
+        assertEquals(500, assertThrows(FetchRulesException.class, client::getRules).getStatusCode());
+        assertEquals(3, requests.size());
+    }
+
+    @Test
     void anInterruptEndsTheFetchAndStaysSet() {
         List<String> requests = serveRules(attempt -> 500, 200);
         Thread.currentThread().interrupt();

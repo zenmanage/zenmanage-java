@@ -103,9 +103,9 @@ class FileSystemCacheTest {
         Path file = dir.resolve("a2V5.json");
         assertEquals(Files.getPosixFilePermissions(plain), Files.getPosixFilePermissions(file));
 
-        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-rw----"));
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
         cache.set("key", "two", 60);
-        assertEquals("rw-rw----", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
         assertEquals("two", cache.get("key").orElseThrow());
     }
 
@@ -114,12 +114,12 @@ class FileSystemCacheTest {
         assumeTrue(dir.getFileSystem().supportedFileAttributeViews().contains("posix"));
         FileSystemCache cache = new FileSystemCache(dir);
         cache.set("key", "one", 60);
-        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("r-xr-xr-x"));
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("r-x------"));
         try {
             cache.set("key", "two", 60);
             assertEquals("two", cache.get("key").orElseThrow());
         } finally {
-            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-xr-x"));
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
         }
     }
 
