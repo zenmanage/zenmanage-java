@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
+import java.util.stream.Collectors;
 
 /**
  * Loads, caches, and evaluates flags against context/default values.
@@ -80,7 +81,10 @@ public final class FlagManager {
     public List<Flag> all() {
         LoadedRules rules = ruleStore.current().rules();
         if (rules == null) {
-            return defaults.keys().stream().map(key -> createFlagFromDefault(key, defaults.get(key))).toList();
+            return defaults.keys().stream()
+                .map(key -> createFlagFromDefault(key, defaults.get(key)))
+                // A list the caller can change, as it is with rules
+                .collect(Collectors.toCollection(ArrayList::new));
         }
 
         List<Flag> results = new ArrayList<>();

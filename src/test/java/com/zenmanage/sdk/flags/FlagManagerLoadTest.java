@@ -236,6 +236,19 @@ class FlagManagerLoadTest {
     }
 
     @Test
+    void allReturnsAListTheCallerCanChangeWithAndWithoutRules() {
+        FlagManager manager = managerWithTtl(3600);
+        manager.all().clear();
+
+        api.isDown();
+        FlagManager withoutRules = managerWithTtl(3600).withDefaults(new DefaultsCollection().set("a", 1).set("b", 2));
+        List<Flag> all = withoutRules.all();
+        all.remove(0);
+        assertEquals(List.of("b"), all.stream().map(Flag::getKey).toList());
+        assertEquals(2, withoutRules.all().size());
+    }
+
+    @Test
     void allNeverAddsDefaultsToRules() {
         FlagManager manager = managerWithTtl(60).withDefaults(new DefaultsCollection().set("missing", "x"));
         assertEquals(List.of("flag"), manager.all().stream().map(Flag::getKey).toList());
