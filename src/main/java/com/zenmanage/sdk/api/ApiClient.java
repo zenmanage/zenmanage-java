@@ -113,10 +113,10 @@ public class ApiClient {
             } catch (IOException | FetchRulesException | InvalidRulesException exception) {
                 lastException = exception;
                 if (isRejection(exception)) {
-                    logger.warn(exception.getMessage() + ", not retrying");
+                    warn("Failed to fetch rules, not retrying: " + exception.getMessage());
                     break;
                 }
-                logger.warn("Failed to fetch rules attempt " + (attempt + 1) + "/" + MAX_RETRIES);
+                warn("Failed to fetch rules attempt " + (attempt + 1) + "/" + MAX_RETRIES);
             }
         }
 
@@ -124,6 +124,15 @@ public class ApiClient {
             ? "Failed to fetch rules: " + lastException.getMessage()
             : "Failed to fetch rules after retries";
         throw new FetchRulesException(message, statusCodeOf(lastException), lastException);
+    }
+
+    /** Logs, without letting a logger that throws get in the way of the next attempt. */
+    private void warn(String message) {
+        try {
+            logger.warn(message);
+        } catch (RuntimeException exception) {
+            // Nowhere left to report it.
+        }
     }
 
     /** A bad key, a suspended account or a missing file: asking again can't change the answer. */

@@ -1,42 +1,36 @@
 package com.zenmanage.sdk.flags;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zenmanage.sdk.api.ApiClient;
 import com.zenmanage.sdk.cache.Cache;
 import com.zenmanage.sdk.config.Logger;
 import com.zenmanage.sdk.context.Context;
 import com.zenmanage.sdk.errors.EvaluationException;
+import com.zenmanage.sdk.flags.RuleStore.LoadedRules;
 import com.zenmanage.sdk.rollout.RolloutBucketer;
 import com.zenmanage.sdk.rules.RuleEngine;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongSupplier;
+import java.util.stream.Collectors;
 
 /**
  * Loads, caches, and evaluates flags against context/default values.
  */
 public final class FlagManager {
-    // A cache written by a release that matches hashed identifiers holds digests. An older release
-    // that read it would compare raw identifiers with them, so this release stores its rules under a
-    // key of its own, and an older one never sees them. A rules file cached under the old key is not
-    // read: the cost is one extra fetch after the upgrade.
-    private static final String CACHE_KEY = "zenmanage_rules_v2";
-
     private final ApiClient apiClient;
-    private final Cache cache;
     private final RuleEngine ruleEngine;
-    private final int cacheTtlSeconds;
     private final Logger logger;
-    private final SharedState sharedState;
+    private final RuleStore ruleStore;
     private final Context context;
     private final DefaultsCollection defaults;
-    private final ObjectMapper objectMapper;
 
+    /**
+     * @param cacheTtlSeconds how long the rules are used before they are loaded again. With 0 or less they
+     *     never expire, and only {@link #refreshRules()} replaces them.
+     */
     public FlagManager(
         ApiClient apiClient,
         Cache cache,
@@ -44,40 +38,58 @@ public final class FlagManager {
         int cacheTtlSeconds,
         Logger logger
     ) {
-        this(apiClient, cache, ruleEngine, cacheTtlSeconds, logger,
-            new SharedState(), new Context("anonymous"), new DefaultsCollection(),
-            // Reads the cache as leniently as ApiClient reads a download.
-            new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false));
+        this(apiClient, cache, ruleEngine, cacheTtlSeconds, logger, System::nanoTime, Clock.systemUTC());
     }
 
-    private FlagManager(
+    /** With other clocks, for tests. */
+    FlagManager(
         ApiClient apiClient,
         Cache cache,
         RuleEngine ruleEngine,
         int cacheTtlSeconds,
         Logger logger,
-        SharedState sharedState,
-        Context context,
-        DefaultsCollection defaults,
-        ObjectMapper objectMapper
+        LongSupplier nanoTime,
+        Clock clock
     ) {
-        this.apiClient = apiClient;
-        this.cache = cache;
-        this.ruleEngine = ruleEngine;
-        this.cacheTtlSeconds = cacheTtlSeconds;
-        this.logger = logger;
-        this.sharedState = sharedState;
-        this.context = context;
-        this.defaults = defaults;
-        this.objectMapper = objectMapper;
+        this(apiClient, ruleEngine, logger,
+            new RuleStore(apiClient, cache, cacheTtlSeconds, logger, nanoTime, clock),
+            new Context("anonymous"), new DefaultsCollection());
     }
 
+    private FlagManager(
+        ApiClient apiClient,
+        RuleEngine ruleEngine,
+        Logger logger,
+        RuleStore ruleStore,
+        Context context,
+        DefaultsCollection defaults
+    ) {
+        this.apiClient = apiClient;
+        this.ruleEngine = ruleEngine;
+        this.logger = logger;
+        this.ruleStore = ruleStore;
+        this.context = context;
+        this.defaults = defaults;
+    }
+
+    /**
+     * Evaluates every flag in the rules.
+     *
+     * <p>If the rules can't be loaded and there are no old ones, this returns the entries of the defaults
+     * collection, or an empty list without one. With rules, it never adds defaults for flags they don't have.
+     */
     public List<Flag> all() {
-        LoadedRules rules = ensureRulesLoaded();
+        LoadedRules rules = ruleStore.current().rules();
+        if (rules == null) {
+            return defaults.keys().stream()
+                .map(key -> createFlagFromDefault(key, defaults.get(key)))
+                // A list the caller can change, as it is with rules
+                .collect(Collectors.toCollection(ArrayList::new));
+        }
 
         List<Flag> results = new ArrayList<>();
-        for (Flag flag : rules.flags) {
-            Flag evaluated = evaluateFlag(flag, rules.identifierHash);
+        for (Flag flag : rules.flags()) {
+            Flag evaluated = evaluateFlag(flag, rules.identifierHash());
             if (evaluated != null) {
                 results.add(evaluated);
             }
@@ -85,16 +97,32 @@ public final class FlagManager {
         return results;
     }
 
+    /**
+     * Evaluates one flag. A flag that is missing is served its default from the defaults collection.
+     *
+     * @throws EvaluationException when the flag is missing and has no default. If the last load of the rules
+     *     failed, the message says why, and the cause is the error of that load.
+     */
     public Flag single(String key) {
         return single(key, null);
     }
 
+    /**
+     * Evaluates one flag. A flag that is missing is served {@code defaultValue}, or its default from the
+     * defaults collection if that is null.
+     *
+     * <p>Rules that can't be loaded never make this throw. It goes on with the old rules, or without any.
+     *
+     * @throws EvaluationException when the flag is missing and has no default. If the last load of the rules
+     *     failed, the message says why, and the cause is the error of that load.
+     */
     public Flag single(String key, Object defaultValue) {
-        LoadedRules rules = loadRulesOrFallBackToDefaults();
+        RuleStore.State state = ruleStore.current();
+        LoadedRules rules = state.rules() == null ? LoadedRules.NONE : state.rules();
 
-        for (Flag flag : rules.flags) {
+        for (Flag flag : rules.flags()) {
             if (flag.getKey().equals(key)) {
-                Flag evaluated = evaluateFlag(flag, rules.identifierHash);
+                Flag evaluated = evaluateFlag(flag, rules.identifierHash());
                 if (evaluated != null) {
                     reportUsage(key, usageContext(), resolveEffectiveDefault(key, defaultValue));
                     return evaluated;
@@ -113,34 +141,24 @@ public final class FlagManager {
             return createFlagFromDefault(key, fallbackDefault);
         }
 
-        throw new EvaluationException("Flag not found: " + key);
-    }
-
-    /**
-     * Load the current flag set, falling back to an empty list (so callers fall
-     * through to their own default handling) if rule-loading fails outright — e.g.
-     * an unreachable API, an invalid/unauthorized environment key, or an unexpected
-     * bug in the loading/parsing path. Deliberately catches every {@link Exception},
-     * not just the SDK's own {@code ZenmanageException} hierarchy: this SDK's core
-     * value proposition is that a broken or unreachable API never crashes the host
-     * application, so any failure here — expected or not — degrades to configured
-     * defaults rather than propagating.
-     */
-    private LoadedRules loadRulesOrFallBackToDefaults() {
-        try {
-            return ensureRulesLoaded();
-        } catch (Exception exception) {
-            logger.warn("Failed to load rules, falling back to configured defaults: " + exception.getMessage());
-            return LoadedRules.NONE;
+        if (state.error() == null) {
+            throw new EvaluationException("Flag not found: " + key);
         }
+
+        EvaluationException exception = new EvaluationException(
+            "Flag not found: " + key + " (rules failed to load: " + RuleStore.reason(state.error()) + ")");
+        exception.initCause(state.error());
+        throw exception;
     }
 
+    /** A copy that evaluates for another context. It shares the rules with this manager. */
     public FlagManager withContext(Context newContext) {
-        return new FlagManager(apiClient, cache, ruleEngine, cacheTtlSeconds, logger, sharedState, newContext, defaults, objectMapper);
+        return new FlagManager(apiClient, ruleEngine, logger, ruleStore, newContext, defaults);
     }
 
+    /** A copy with other defaults. It shares the rules with this manager. */
     public FlagManager withDefaults(DefaultsCollection newDefaults) {
-        return new FlagManager(apiClient, cache, ruleEngine, cacheTtlSeconds, logger, sharedState, context, newDefaults, objectMapper);
+        return new FlagManager(apiClient, ruleEngine, logger, ruleStore, context, newDefaults);
     }
 
     public void reportUsage(String key, Context usageContext) {
@@ -151,9 +169,18 @@ public final class FlagManager {
         apiClient.reportUsage(key, usageContext, defaultValue);
     }
 
+    /**
+     * Loads the rules from the API now, for this manager and every copy that shares its rules.
+     *
+     * <p>The request is always made after this was called, so if a load is in progress, this waits for it
+     * first. Calls that wait at the same time share one request.
+     *
+     * @throws com.zenmanage.sdk.errors.FetchRulesException when the rules can't be loaded, or the thread is
+     *     interrupted. Flags keep the values they had. After a failed load, evaluations wait before they ask
+     *     the API again.
+     */
     public void refreshRules() {
-        logger.info("Refreshing rules from API");
-        loadRulesFromApi();
+        ruleStore.refresh();
     }
 
     private Object resolveEffectiveDefault(String key, Object defaultValue) {
@@ -174,124 +201,7 @@ public final class FlagManager {
         return context;
     }
 
-    // sharedState.rules is volatile, so this fast path (the common case once rules are
-    // loaded) never touches the lock at all — cheap for every flag lookup. withContext()/
-    // withDefaults() hand out sibling FlagManager instances that all share the same
-    // SharedState, so synchronized blocks below lock on sharedState itself, not the
-    // FlagManager instance monitor ("this") — otherwise two sibling instances could race
-    // on sharedState.rules with no real mutual exclusion between them.
-    //
-    // Neither this method nor loadRulesFromApi() holds the lock during the cache read or
-    // the network call: a slow/unresponsive API must never block concurrent flag lookups
-    // (on this thread or any other FlagManager instance sharing this SharedState) for as
-    // long as that call takes. The lock only ever guards the final assignment. The
-    // tradeoff is that concurrent first-loads on a cold cache may each fetch once (a
-    // bounded, self-resolving "thundering herd") rather than serializing behind one
-    // caller's round-trip.
-    private LoadedRules ensureRulesLoaded() {
-        LoadedRules loaded = sharedState.rules;
-        if (loaded != null) {
-            return loaded;
-        }
-
-        Optional<String> cached = cache.get(CACHE_KEY);
-        if (cached.isPresent()) {
-            try {
-                RulesResponse cachedResponse = objectMapper.readValue(cached.get(), RulesResponse.class);
-                if (cachedResponse != null && cachedResponse.getFlags() != null) {
-                    // The marker is read from the same entry as the flags, never from another one.
-                    return setRulesIfAbsent(toRules(cachedResponse));
-                }
-            } catch (JsonProcessingException exception) {
-                logger.warn("Failed to parse cached rules");
-            }
-        }
-
-        loaded = sharedState.rules;
-        return loaded != null ? loaded : loadRulesFromApi();
-    }
-
-    // apiClient.getRules() guarantees a non-null response with a non-null getFlags()
-    // list on every normal return — it throws InvalidRulesException itself otherwise —
-    // so no redundant null-check is needed here.
-    private LoadedRules loadRulesFromApi() {
-        RulesResponse response = apiClient.getRules();
-        // The flags and the marker replace the previous ones together: a response with no marker
-        // clears it, and the salt of one response is never kept with the flags of another.
-        LoadedRules loaded = toRules(response);
-        warnIfIdentifiersCannotBeMatched(loaded.identifierHash);
-
-        synchronized (sharedState) {
-            sharedState.rules = loaded;
-        }
-
-        try {
-            cache.set(CACHE_KEY, objectMapper.writeValueAsString(response), cacheTtlSeconds);
-        } catch (JsonProcessingException exception) {
-            logger.warn("Failed to serialize rules for cache");
-        }
-        return loaded;
-    }
-
-    private LoadedRules setRulesIfAbsent(LoadedRules loaded) {
-        warnIfIdentifiersCannotBeMatched(loaded.identifierHash);
-        synchronized (sharedState) {
-            if (sharedState.rules == null) {
-                sharedState.rules = loaded;
-            }
-            return sharedState.rules;
-        }
-    }
-
-    private LoadedRules toRules(RulesResponse response) {
-        return new LoadedRules(toFlags(response.getFlags()), response.getIdentifierHash());
-    }
-
-    // The rules list their identifiers as digests this release can't make, so context and segment rules
-    // match nothing; attribute rules, rollouts and the flags' own values still work. Said once.
-    private void warnIfIdentifiersCannotBeMatched(IdentifierHash identifierHash) {
-        if (identifierHash != null && !identifierHash.usable()
-            && sharedState.warnedUnusableIdentifierHash.compareAndSet(false, true)) {
-            logger.warn("The rules hash their identifiers in a way this release can't read (algorithm \""
-                + identifierHash.getAlgorithm() + "\"); context and segment rules will not match."
-                + " Upgrade this SDK.");
-        }
-    }
-
-    private List<Flag> toFlags(List<FlagData> flagDataList) {
-        List<Flag> result = new ArrayList<>();
-        for (FlagData data : flagDataList) {
-            if (data == null) {
-                continue;
-            }
-
-            if (data.getType() == FlagType.UNKNOWN) {
-                logger.warn("Flag \"" + data.getKey() + "\" has an unrecognized type and will be"
-                    + " treated as missing; upgrade this SDK to evaluate it. Lookups will fall back"
-                    + " to the caller-provided default.");
-                continue;
-            }
-
-            if (data.getKey() == null || data.getType() == null || !hasAnyContent(data)) {
-                logger.warn("Flag \"" + data.getKey() + "\" can't be read or has no value and will be"
-                    + " treated as missing. Lookups will fall back to the caller-provided default.");
-                continue;
-            }
-
-            result.add(Flag.fromData(data));
-        }
-        return result;
-    }
-
-    // A flag whose only published value is in a rollout still serves the contexts inside it. A value
-    // this release can't read counts as content: whether it is served is decided per context, after
-    // the rollout and the rules have chosen it (see evaluateFlag).
-    private static boolean hasAnyContent(FlagData data) {
-        return hasContent(data.getTarget())
-            || (data.getRollout() != null && hasContent(data.getRollout().getTarget()));
-    }
-
-    private static boolean hasContent(FlagTarget target) {
+    static boolean hasContent(FlagTarget target) {
         return target != null && target.getValue() != null && hasContent(target.getValue().getValue());
     }
 
@@ -401,24 +311,5 @@ public final class FlagManager {
         target.setValue(targetValue);
 
         return new Flag("1", type, key, key, target, List.of(), null);
-    }
-
-    // The flags and the marker of the rules file they are from: one unit, so no flag is ever
-    // evaluated with the salt of another file.
-    private static final class LoadedRules {
-        private static final LoadedRules NONE = new LoadedRules(List.of(), null);
-
-        private final List<Flag> flags;
-        private final IdentifierHash identifierHash;
-
-        private LoadedRules(List<Flag> flags, IdentifierHash identifierHash) {
-            this.flags = flags;
-            this.identifierHash = identifierHash;
-        }
-    }
-
-    private static final class SharedState {
-        private volatile LoadedRules rules;
-        private final AtomicBoolean warnedUnusableIdentifierHash = new AtomicBoolean();
     }
 }
